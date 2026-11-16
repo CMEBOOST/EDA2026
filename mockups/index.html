@@ -1,0 +1,494 @@
+<!doctype html>
+<html lang="th">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Atlas — Location intelligence</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet" />
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+      tailwind.config = {
+        theme: {
+          extend: {
+            colors: {
+              ink: "#172b3a",
+              canvas: "#f4f6f8",
+              mint: "#6d8fb3",
+            },
+            fontFamily: {
+              sans: ["IBM Plex Sans Thai", "ui-sans-serif", "system-ui", "sans-serif"],
+            },
+          },
+        },
+      };
+    </script>
+    <style>
+      :root {
+        --ink: #172b3a;
+        --muted: #687887;
+        --line: #dfe5eb;
+        --surface: #ffffff;
+        --canvas: #f4f6f8;
+        --mint: #6d8fb3;
+        --mint-deep: #456b91;
+        --blue: #3f6f9f;
+        --orange: #a77c4a;
+        --red: #b96767;
+        --navy: #172b3a;
+        --navy-light: #2a4359;
+        --shadow: 0 7px 22px rgba(27, 48, 67, 0.055);
+        font-family: "IBM Plex Sans Thai", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+
+      * { box-sizing: border-box; }
+      body { margin: 0; color: var(--ink); background: radial-gradient(circle at 82% -20%, rgba(211,224,237,.7) 0, transparent 32rem), radial-gradient(circle at 12% 72%, rgba(229,234,239,.8) 0, transparent 27rem), var(--canvas); font-size: 14px; }
+      button, input { font: inherit; }
+      button { cursor: pointer; }
+      .app { display: flex; min-height: 100vh; }
+      .sidebar { width: 274px; flex: 0 0 274px; background: #142a3b; color: #fff; padding: 16px 12px 14px; display: flex; flex-direction: column; overflow-y: auto; }
+      .brand { display: flex; align-items: center; gap: 10px; padding: 0 9px 16px; border-bottom: 1px solid rgba(255,255,255,.1); }
+      .brand-mark { width: 36px; height: 36px; border-radius: 11px; background: linear-gradient(145deg, #8eabc4, #52789b); display: grid; place-items: center; color: #fff; font-weight: 900; font-size: 18px; box-shadow: 0 5px 15px rgba(0,0,0,.15); }
+      .brand strong { font-size: 20px; letter-spacing: -0.7px; }
+      .brand span { display: block; color: #8fa4b4; font-size: 9px; margin-top: 2px; letter-spacing: .25px; }
+      .drawer-close { display: none; margin-left: auto; border: 0; background: rgba(255,255,255,.08); color: #d3dee6; border-radius: 8px; width: 28px; height: 28px; font-size: 21px; line-height: 1; }
+      .drawer-close:hover { background: rgba(255,255,255,.16); color: #fff; }
+      .nav-label { color: #718797; text-transform: uppercase; letter-spacing: 1.4px; font-size: 9px; font-weight: 700; padding: 0 10px 8px; }
+      .workspace-nav { padding: 16px 3px 0; }
+      .nav { display: grid; gap: 4px; }
+      .nav button { color: #9fb0bc; background: transparent; border: 1px solid transparent; border-radius: 10px; padding: 9px 10px; text-align: left; display: flex; align-items: center; gap: 11px; transition: background .2s, color .2s, transform .2s; }
+      .nav button:hover { background: rgba(255,255,255,.065); color: #fff; transform: translateX(2px); }
+      .nav button.active { background: rgba(113,153,187,.2); border-color: rgba(154,190,218,.18); color: #fff; box-shadow: inset 3px 0 #a9c6df; }
+      .nav button:focus-visible, .service-item:focus-visible, .drawer-close:focus-visible, .mobile-menu:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
+      .nav svg { width: 16px; height: 16px; opacity: .8; }
+      .core-flow { margin: 19px 3px 0; }
+      .core-flow .nav-label { padding-left: 7px; }
+      .service-list { display: grid; gap: 4px; }
+      .service-item { width: 100%; color: #aab8c3; background: transparent; border: 1px solid transparent; border-radius: 8px; padding: 7px 8px; text-align: left; display: flex; align-items: center; gap: 8px; position: relative; transition: background .2s, color .2s; }
+      .service-item:hover { background: rgba(255,255,255,.07); color: #fff; }
+      .service-item.active { background: rgba(109,143,179,.22); border-color: rgba(143,177,205,.16); color: #fff; box-shadow: inset 2px 0 #9fbdd7; }
+      .service-item.active:hover { background: rgba(109,143,179,.3); }
+      .service-mark { width: 24px; height: 24px; flex: 0 0 24px; display: grid; place-items: center; border-radius: 6px; background: #243f54; color: #d3dee6; font-size: 9px; font-weight: 700; letter-spacing: .2px; }
+      .service-item.active .service-mark { background: rgba(220,235,247,.16); color: #fff; }
+      .service-copy { min-width: 0; flex: 1; }
+      .service-copy b { display: block; font-size: 10px; font-weight: 600; line-height: 1.2; }
+      .service-copy span { display: block; color: #7f93a2; font-size: 8px; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .service-state { width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: #5e9271; box-shadow: 0 0 0 3px rgba(94,146,113,.12); }
+      .service-state.optional { background: #a77c4a; box-shadow: 0 0 0 3px rgba(167,124,74,.12); }
+      .service-state[title] { cursor: help; }
+      .service-group { margin: 17px 3px 0; padding-top: 10px; border-top: 1px solid rgba(255,255,255,.1); }
+      .service-toggle { width: 100%; color: #aebec9; background: transparent; border: 0; padding: 3px 7px 8px; text-align: left; display: flex; align-items: center; gap: 7px; list-style: none; cursor: pointer; transition: color .2s; }
+      .service-toggle::-webkit-details-marker { display: none; }
+      .service-toggle:hover, .service-group[open] .service-toggle { color: #fff; }
+      .service-toggle:focus-visible { outline: 2px solid var(--mint); outline-offset: 2px; }
+      .service-toggle::before { content: "⌄"; color: #8ba1b1; font-size: 13px; line-height: 10px; transition: transform .2s; }
+      .service-group[open] .service-toggle::before { transform: rotate(180deg); }
+      .service-toggle-label { flex: 1; text-transform: uppercase; letter-spacing: 1px; font-size: 9px; font-weight: 700; }
+      .service-count { min-width: 19px; padding: 2px 5px; border-radius: 5px; background: rgba(255,255,255,.1); color: #d3dde4; font-size: 8px; font-weight: 700; text-align: center; }
+      .service-summary { display: inline-flex; align-items: center; gap: 5px; color: #9eb4a6; font-size: 8px; font-weight: 600; }
+      .service-summary i { width: 5px; height: 5px; border-radius: 50%; background: #a77c4a; }
+      .service-group > .service-list { padding: 5px 0 0; animation: service-list-enter .2s ease both; }
+      .service-legend { display: flex; gap: 10px; padding: 8px 5px 0; color: #738695; font-size: 8px; }
+      .service-legend span { display: inline-flex; align-items: center; gap: 5px; }
+      .service-legend i { width: 5px; height: 5px; border-radius: 50%; background: #5e9271; }
+      .service-legend i.optional { background: #a77c4a; }
+      @keyframes service-list-enter { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: translateY(0); } }
+      .sidebar-foot { margin-top: auto; border-top: 1px solid rgba(255,255,255,.1); padding: 14px 5px 0; color: #9dacb7; font-size: 11px; }
+      .user { display: flex; gap: 9px; align-items: center; }
+      .avatar { width: 31px; height: 31px; border-radius: 50%; display: grid; place-items: center; background: #dbe5ed; color: #355875; font-size: 11px; font-weight: 800; }
+      .main { flex: 1; min-width: 0; position: relative; }
+      .content.page-enter { animation: content-enter .55s cubic-bezier(.22, 1, .36, 1) both; }
+      .content.page-enter > * { animation: content-item-enter .5s cubic-bezier(.22, 1, .36, 1) both; }
+      .content.page-enter > *:nth-child(1) { animation-delay: .03s; }
+      .content.page-enter > *:nth-child(2) { animation-delay: .08s; }
+      .content.page-enter > *:nth-child(3) { animation-delay: .13s; }
+      .content.page-enter > *:nth-child(4) { animation-delay: .18s; }
+      @keyframes content-enter {
+        from { opacity: 0; transform: translateY(12px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      @keyframes content-item-enter {
+        from { opacity: 0; transform: translateY(8px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+      .main:before, .main:after { content: ""; position: fixed; width: 220px; height: 220px; border-radius: 50%; pointer-events: none; filter: blur(2px); opacity: .35; z-index: -1; }
+      .main:before { top: 11%; right: 7%; background: rgba(147,179,207,.2); }
+      .main:after { bottom: 8%; left: 19%; background: rgba(198,208,217,.22); }
+      .topbar { height: 76px; background: rgba(255,255,255,.6); backdrop-filter: blur(22px) saturate(135%); -webkit-backdrop-filter: blur(22px) saturate(135%); border-bottom: 1px solid rgba(255,255,255,.72); box-shadow: 0 1px 0 rgba(255,255,255,.55), 0 8px 24px rgba(47,64,75,.025); display: flex; align-items: center; justify-content: space-between; padding: 0 38px; position: sticky; top: 0; z-index: 10; }
+      .mobile-menu { display: none; border: 0; background: transparent; color: var(--ink); padding: 7px; }
+      .crumb { color: var(--muted); font-size: 12px; }
+      .crumb b { color: var(--ink); font-size: 14px; margin-right: 11px; }
+      .top-actions { display: flex; align-items: center; gap: 18px; }
+      .status { display: flex; align-items: center; gap: 7px; color: #5a7376; font-size: 12px; }
+      .dot { width: 7px; height: 7px; border-radius: 50%; background: #5e9271; box-shadow: 0 0 0 4px #e2ede6; }
+      .icon-button { border: 0; background: transparent; color: #75848e; padding: 5px; }
+      .content { max-width: 1510px; margin: 0 auto; padding: 42px 38px 64px; }
+      .title-row { display: flex; justify-content: space-between; align-items: end; gap: 24px; margin-bottom: 30px; }
+      h1 { margin: 0; font-size: clamp(28px, 3vw, 38px); letter-spacing: -1.8px; line-height: 1.14; }
+      .subtitle { color: var(--muted); margin: 8px 0 0; }
+      .title-actions { display: flex; gap: 10px; }
+      .btn { border: 1px solid #e1e8e9; color: var(--ink); background: rgba(255,255,255,.78); border-radius: 11px; padding: 11px 15px; font-weight: 700; font-size: 12px; transition: .2s; }
+      .btn.primary { background: var(--ink); border-color: var(--ink); color: #fff; box-shadow: 0 7px 16px rgba(22,32,42,.16); }
+      .btn:hover { transform: translateY(-2px); box-shadow: 0 8px 20px rgba(27,44,58,.1); }
+      .btn:focus-visible, .filter:focus-visible, .search:focus-visible, .icon-button:focus-visible { outline: 3px solid rgba(82,119,237,.25); outline-offset: 2px; }
+      .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 16px; margin-bottom: 16px; }
+      .card { background: linear-gradient(135deg, rgba(255,255,255,.78), rgba(255,255,255,.53)); border: 1px solid rgba(255,255,255,.78); border-radius: 17px; box-shadow: var(--shadow), inset 0 1px 0 rgba(255,255,255,.82); backdrop-filter: blur(18px) saturate(125%); -webkit-backdrop-filter: blur(18px) saturate(125%); }
+      .kpi { padding: 19px 20px; min-height: 119px; transition: transform .2s, box-shadow .2s; }
+      .kpi:hover { transform: translateY(-3px); box-shadow: 0 14px 28px rgba(31,49,61,.08); }
+      .kpi-head { display: flex; justify-content: space-between; color: var(--muted); font-size: 12px; }
+      .kpi-icon { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; background: #f1f5f6; color: var(--blue); }
+      .kpi strong { display: block; margin-top: 11px; font-size: 25px; letter-spacing: -1px; }
+      .trend { font-size: 11px; color: #63a839; margin-left: 5px; letter-spacing: 0; }
+      .workspace { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(330px, .75fr); gap: 16px; }
+      .recommendation { padding: 25px; min-height: 291px; background: linear-gradient(135deg, rgba(231,239,246,.92), rgba(203,218,230,.76)); border-color: rgba(255,255,255,.8); position: relative; overflow: hidden; box-shadow: 0 12px 26px rgba(53,79,99,.1), inset 0 1px 0 rgba(255,255,255,.9); backdrop-filter: blur(18px) saturate(110%); -webkit-backdrop-filter: blur(18px) saturate(110%); }
+      .recommendation:after { content: ""; position: absolute; width: 250px; height: 250px; border: 1px solid rgba(23,33,43,.13); border-radius: 50%; right: -85px; top: -90px; box-shadow: 0 0 0 30px rgba(23,33,43,.03), 0 0 0 60px rgba(23,33,43,.025); }
+      .eyebrow { text-transform: uppercase; letter-spacing: 1.4px; font-size: 10px; font-weight: 800; opacity: .6; }
+      .rec-main { display: flex; justify-content: space-between; gap: 20px; position: relative; z-index: 1; }
+      .recommendation h2 { font-size: 25px; letter-spacing: -1px; margin: 13px 0 6px; }
+      .rec-text { color: #4f6577; max-width: 400px; margin: 0; line-height: 1.6; }
+      .score { width: 90px; height: 90px; border-radius: 50%; background: rgba(255,255,255,.7); border: 1px solid rgba(255,255,255,.8); display: grid; place-items: center; text-align: center; color: var(--ink); box-shadow: 0 7px 20px rgba(61,99,10,.12), inset 0 1px 2px rgba(255,255,255,.95); backdrop-filter: blur(10px); }
+      .score strong { display: block; font-size: 23px; line-height: 1; }
+      .score small { font-size: 10px; color: var(--muted); }
+      .rec-details { margin-top: 34px; display: flex; gap: 27px; position: relative; z-index: 1; }
+      .rec-detail { border-left: 1px solid rgba(23,33,43,.2); padding-left: 12px; }
+      .rec-detail b { display: block; font-size: 16px; }
+      .rec-detail span { color: #4f6577; font-size: 11px; }
+      .score-breakdown { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 21px; position: relative; z-index: 1; }
+      .score-source { background: rgba(255,255,255,.32); border: 1px solid rgba(255,255,255,.55); border-radius: 9px; padding: 9px 10px; }
+      .score-source span { display: block; color: #4f6577; font-size: 10px; }
+      .score-source b { display: block; margin-top: 3px; font-size: 15px; }
+      .map-card { padding: 21px; min-height: 291px; }
+      .card-title { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; }
+      .card-title h3 { margin: 0; font-size: 14px; }
+      .card-title a { color: var(--blue); font-size: 11px; font-weight: 700; text-decoration: none; }
+      .card-title a:hover { color: var(--navy); text-decoration: underline; text-underline-offset: 3px; }
+      .mini-map { height: 217px; border-radius: 13px; overflow: hidden; position: relative; background: rgba(225,237,237,.7); background-image: linear-gradient(18deg, transparent 47%, #cbd9d8 48%, #cbd9d8 49%, transparent 50%), linear-gradient(82deg, transparent 49%, #cfdddb 50%, transparent 51%), linear-gradient(160deg, transparent 69%, #d2dfde 70%, transparent 71%); box-shadow: inset 0 1px 0 rgba(255,255,255,.65); }
+      .map-card { transition: transform .2s, box-shadow .2s; }
+      .map-card:hover { transform: translateY(-2px); box-shadow: 0 13px 28px rgba(27,48,67,.09); }
+      .mini-map:after { content: ""; position: absolute; inset: 20px 34px; border-radius: 50%; border: 1px dashed rgba(75,123,236,.45); background: rgba(75,123,236,.08); }
+      .map-road { position: absolute; background: #fff; height: 5px; width: 125%; top: 50%; left: -12%; transform: rotate(-20deg); box-shadow: 0 1px 3px #cbd5d5; z-index: 1; }
+      .pin { position: absolute; z-index: 2; width: 16px; height: 16px; border: 3px solid #fff; box-shadow: 0 2px 6px #9caeae; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); }
+      .pin:after { content: ""; width: 4px; height: 4px; border-radius: 50%; background: #fff; position: absolute; top: 3px; left: 3px; }
+      .pin.main-pin { background: var(--mint-deep); left: 48%; top: 45%; }
+      .pin.p2 { background: var(--blue); left: 26%; top: 27%; transform: rotate(-45deg) scale(.8); }
+      .pin.p3 { background: var(--orange); left: 67%; top: 63%; transform: rotate(-45deg) scale(.8); }
+      .map-label { position: absolute; z-index: 3; background: #fff; padding: 4px 7px; border-radius: 5px; font-size: 10px; font-weight: 700; top: 30%; left: 52%; box-shadow: 0 2px 8px rgba(32,56,60,.13); }
+      .map-legend { position: absolute; z-index: 4; left: 10px; bottom: 9px; display: flex; gap: 8px; padding: 6px 8px; border-radius: 7px; background: rgba(255,255,255,.78); backdrop-filter: blur(8px); font-size: 9px; color: var(--muted); }
+      .map-legend span { display: inline-flex; align-items: center; gap: 4px; }
+      .map-legend i { width: 6px; height: 6px; border-radius: 50%; background: var(--mint-deep); }
+      .map-legend i.blue { background: var(--blue); }
+      .map-legend i.gold { background: var(--orange); }
+      .section { margin-top: 16px; }
+      .ranking { padding: 23px 23px 11px; }
+      .section-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 17px; }
+      .section-heading h2 { font-size: 17px; margin: 0; letter-spacing: -.4px; }
+      .table-note { color: var(--muted); font-size: 11px; margin: 5px 0 0; }
+      .filters { display: flex; gap: 8px; align-items: center; min-width: 0; }
+      .search { border: 1px solid rgba(255,255,255,.75); border-radius: 9px; padding: 9px 11px; width: 175px; color: var(--ink); outline: none; font-size: 11px; background: rgba(255,255,255,.55); box-shadow: inset 0 1px 2px rgba(38,59,68,.025); }
+      .search:focus { border-color: var(--blue); }
+      .search:hover, .filter:hover { border-color: #b7c8d6; background: rgba(255,255,255,.78); }
+      .filter { border: 1px solid rgba(255,255,255,.75); border-radius: 9px; background: rgba(255,255,255,.55); padding: 9px 10px; color: var(--muted); font-size: 11px; }
+      table { width: 100%; border-collapse: collapse; }
+      th { text-align: left; color: #8a969d; font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; padding: 0 10px 10px; white-space: nowrap; }
+      td { border-top: 1px solid #eef0f1; padding: 13px 10px; font-size: 12px; white-space: nowrap; }
+      tbody tr:not(.highlight):hover td { background: #fbfcfd; }
+      tbody tr.highlight:hover td { background: #edf4f9; }
+      tbody tr[data-listing] { cursor: pointer; }
+      tbody tr[data-listing]:focus-visible td { outline: 2px solid var(--blue); outline-offset: -2px; }
+      tr.highlight td { background: #f5fde9; }
+      tr.highlight td:first-child { border-radius: 8px 0 0 8px; }
+      tr.highlight td:last-child { border-radius: 0 8px 8px 0; }
+      .rank { width: 25px; height: 25px; display: grid; place-items: center; border-radius: 7px; background: #f1f3f4; font-weight: 800; color: #697780; }
+      .rank.one { background: var(--mint); color: var(--ink); }
+      .listing { font-weight: 800; }
+      .listing span { display: block; color: var(--muted); font-weight: 400; font-size: 10px; margin-top: 2px; }
+      .value { font-weight: 800; }
+      .bar-cell { width: 24%; }
+      .bar { background: #eef1f2; height: 6px; border-radius: 5px; width: 100px; display: inline-block; vertical-align: middle; margin-right: 7px; }
+      .bar i { display: block; height: 100%; border-radius: 5px; background: var(--blue); }
+      .bar i.top { background: var(--mint-deep); }
+      .badge { display: inline-flex; padding: 5px 8px; border-radius: 5px; background: #e4eee8; color: #4d795d; font-size: 10px; font-weight: 800; }
+      .badge:hover { background: #d7e8dd; }
+      .detail-panel { display: none; margin-top: 12px; padding: 18px 20px; border: 1px solid #dfe7ed; border-radius: 12px; background: rgba(242,247,251,.72); }
+      .detail-panel.open { display: block; animation: content-item-enter .3s ease both; }
+      .detail-head { display: flex; justify-content: space-between; align-items: start; gap: 15px; }
+      .detail-head h3 { margin: 0; font-size: 15px; }
+      .detail-head p { color: var(--muted); margin: 4px 0 0; font-size: 11px; }
+      .detail-close { border: 0; background: transparent; color: var(--muted); font-size: 20px; line-height: 1; }
+      .detail-close:hover { color: var(--ink); }
+      .detail-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 14px; }
+      .detail-metric { padding: 10px; border-radius: 8px; background: rgba(255,255,255,.7); }
+      .detail-metric span { display: block; color: var(--muted); font-size: 10px; }
+      .detail-metric b { display: block; margin-top: 4px; font-size: 14px; }
+      .lower-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 14px; }
+      .chart-card { padding: 19px 20px; min-height: 245px; }
+      .chart-wrap { height: 160px; display: flex; align-items: end; gap: 14px; padding: 10px 8px 0; border-bottom: 1px solid var(--line); background: repeating-linear-gradient(to bottom, transparent 0, transparent 39px, #f0f3f3 40px); }
+      .chart-col { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: end; align-items: center; gap: 6px; }
+      .chart-col i { width: 100%; max-width: 30px; background: var(--blue); border-radius: 5px 5px 2px 2px; }
+      .chart-col:nth-child(2n) i { background: #9ec7f5; }
+      .chart-col:first-child i { background: var(--mint-deep); }
+      .chart-col span { font-size: 10px; color: var(--muted); }
+      .legend { display: flex; gap: 13px; color: var(--muted); font-size: 10px; margin-top: 12px; }
+      .legend i { width: 7px; height: 7px; display: inline-block; border-radius: 50%; background: var(--blue); margin-right: 4px; }
+      .legend i.mint { background: var(--mint-deep); }
+      .pipeline { padding: 19px 20px; }
+      .pipeline-list { display: grid; gap: 12px; margin-top: 20px; }
+      .pipe { display: flex; align-items: center; gap: 10px; font-size: 11px; }
+      .pipe-icon { width: 27px; height: 27px; display: grid; place-items: center; border-radius: 7px; background: #edf2ff; color: var(--blue); }
+      .pipe-text { flex: 1; }
+      .pipe-text b { display: block; font-size: 11px; }
+      .pipe-text span { color: var(--muted); font-size: 10px; }
+      .pipe-status { color: #5fa765; font-weight: 800; font-size: 10px; }
+      .quality { padding: 19px 20px; }
+      .quality-score { display: flex; align-items: center; gap: 14px; margin: 21px 0 17px; }
+      .quality-score strong { font-size: 35px; letter-spacing: -2px; }
+      .quality-score p { color: var(--muted); font-size: 11px; margin: 0; line-height: 1.4; }
+      .quality-bar { height: 8px; background: #edf0f1; border-radius: 7px; overflow: hidden; }
+      .quality-bar i { display: block; height: 100%; width: 94%; background: var(--mint-deep); border-radius: inherit; }
+      .quality-items { display: flex; justify-content: space-between; margin-top: 13px; color: var(--muted); font-size: 10px; }
+      .quality-items b { color: var(--ink); display: block; font-size: 13px; margin-top: 3px; }
+      .warning { display: flex; gap: 7px; align-items: flex-start; margin-top: 17px; padding: 9px 10px; border-radius: 8px; background: #f7f0e5; color: #8a653d; font-size: 10px; line-height: 1.45; }
+      .warning b { display: block; font-size: 10px; }
+      .data-label { display: inline-flex; margin-left: 7px; padding: 3px 6px; border-radius: 5px; background: #eef2f5; color: #687887; font-size: 9px; font-weight: 700; vertical-align: middle; }
+      body.menu-open { overflow: hidden; }
+      .hidden { display: none !important; }
+      @media (max-width: 1100px) {
+        .sidebar { width: 205px; flex-basis: 205px; }
+        .content, .topbar { padding-left: 24px; padding-right: 24px; }
+        .kpis { grid-template-columns: repeat(2, 1fr); }
+        .workspace { grid-template-columns: 1fr; }
+        .lower-grid { grid-template-columns: 1fr 1fr; }
+      }
+      @media (max-width: 850px) and (min-width: 761px) {
+        .lower-grid { grid-template-columns: 1fr; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important; }
+      }
+      @media (max-width: 760px) {
+        .sidebar { display: flex; position: fixed; inset: 0 auto 0 0; width: min(82vw, 290px); flex-basis: auto; transform: translateX(-105%); transition: transform .25s ease; z-index: 30; box-shadow: 15px 0 35px rgba(16,42,67,.16); }
+        body.menu-open .sidebar { transform: translateX(0); }
+        .menu-backdrop { display: none; position: fixed; inset: 0; background: rgba(16,42,67,.22); backdrop-filter: blur(3px); z-index: 20; }
+        body.menu-open .menu-backdrop { display: block; }
+        .mobile-menu { display: inline-grid; place-items: center; }
+        .drawer-close { display: grid; place-items: center; }
+        .topbar { height: 64px; padding: 0 15px; gap: 8px; }
+        .crumb { display: flex; align-items: center; gap: 8px; min-width: 0; }
+        .crumb b { font-size: 12px; margin-right: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        .crumb span, .status { display: none; }
+        .top-actions { gap: 7px; }
+        .content { padding: 26px 15px 40px; }
+        .title-row { display: block; margin-bottom: 22px; }
+        h1 { font-size: 28px; }
+        .subtitle { font-size: 12px; line-height: 1.55; }
+        .title-actions { margin-top: 16px; display: grid; grid-template-columns: 1fr 1fr; }
+        .title-actions .btn { padding-left: 9px; padding-right: 9px; }
+        .kpis { grid-template-columns: 1fr 1fr; gap: 10px; }
+        .kpi { padding: 14px; min-height: 105px; }
+        .kpi strong { font-size: 21px; }
+        .workspace, .lower-grid { grid-template-columns: 1fr; }
+        .recommendation { padding: 20px; min-height: 0; }
+        .rec-main { align-items: flex-start; }
+        .recommendation h2 { font-size: 22px; }
+        .score { flex: 0 0 75px; width: 75px; height: 75px; }
+        .score strong { font-size: 18px; }
+        .rec-details { margin-top: 27px; gap: 14px; flex-wrap: wrap; }
+        .rec-detail { flex: 1 1 28%; min-width: 80px; }
+        .section-heading { align-items: stretch; gap: 12px; flex-direction: column; }
+        .filters { width: 100%; }
+        .search { flex: 1; min-width: 0; width: auto; }
+        .filter { max-width: 145px; }
+        .ranking { overflow-x: auto; }
+        table { min-width: 650px; }
+        .chart-card, .pipeline, .quality { padding: 17px; }
+        .detail-grid { grid-template-columns: 1fr 1fr; }
+      }
+    </style>
+  </head>
+  <body class="bg-canvas text-ink font-sans">
+    <div class="app flex min-h-screen">
+      <aside class="sidebar bg-ink">
+        <div class="brand"><div class="brand-mark">A</div><div><strong>atlas</strong><span>LOCATION INTELLIGENCE</span></div><button class="drawer-close" id="drawerClose" aria-label="ปิดเมนูนำทาง">×</button></div>
+        <div class="workspace-nav">
+        <div class="nav-label">Workspace</div>
+        <nav class="nav">
+          <button class="active" data-tab="overview"><svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-width="1.8" d="M4 13h6V4H4v9Zm0 7h6v-4H4v4Zm10 0h6v-9h-6v9Zm0-16v4h6V4h-6Z"/></svg>ภาพรวมทำเล</button>
+          <button data-tab="ranking"><svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-width="1.8" d="M8 6h12M8 12h12M8 18h12M3 6h.01M3 12h.01M3 18h.01"/></svg>จัดอันดับห้องเช่า</button>
+          <button data-tab="data"><svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-width="1.8" d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v13a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 18.5v-13ZM8 7h8M8 11h8M8 15h5"/></svg>แหล่งข้อมูล</button>
+        </nav>
+        </div>
+        <div class="core-flow">
+        <div class="nav-label">Data services</div>
+        <div class="service-list core-services">
+          <button class="service-item active" title="เชื่อมต่อแล้ว และใช้เป็น anchor"><span class="service-mark">RE</span><span class="service-copy"><b>realestate</b><span>7 listings · ใช้ในคะแนน</span></span><i class="service-state"></i></button>
+          <button class="service-item" title="เชื่อมต่อแล้ว และใช้ในคะแนน"><span class="service-mark">LA</span><span class="service-copy"><b>labor</b><span>weighted · ใช้ในคะแนน</span></span><i class="service-state"></i></button>
+          <button class="service-item" title="เชื่อมต่อแล้ว และใช้ในคะแนน"><span class="service-mark">VI</span><span class="service-copy"><b>villages</b><span>ปี 2568 · ใช้ในคะแนน</span></span><i class="service-state"></i></button>
+          <button class="service-item" title="เชื่อมต่อแล้ว และคำนวณ ranking"><span class="service-mark">IN</span><span class="service-copy"><b>integration</b><span>Haversine · ranking</span></span><i class="service-state"></i></button>
+        </div>
+        </div>
+        <details class="service-group">
+          <summary class="service-toggle"><span class="service-toggle-label">Supporting services</span><span class="service-count">8</span><span class="service-summary"><i></i>เสริม</span></summary>
+          <div class="service-list">
+          <button class="service-item" title="เชื่อมต่อแล้ว แต่ยังไม่ใช้ในคะแนนหลัก"><span class="service-mark">PO</span><span class="service-copy"><b>pos</b><span>เชื่อมต่อ · ยังไม่ใช้คะแนน</span></span><i class="service-state optional"></i></button>
+          <button class="service-item" title="เชื่อมต่อแล้ว แต่ยังไม่ใช้ในคะแนนหลัก"><span class="service-mark">RG</span><span class="service-copy"><b>registry</b><span>พื้นที่ · contextual only</span></span><i class="service-state optional"></i></button>
+          <button class="service-item" title="เชื่อมต่อแล้ว แต่ยังไม่ใช้ในคะแนนหลัก"><span class="service-mark">WE</span><span class="service-copy"><b>weather</b><span>เชื่อมต่อ · ยังไม่ใช้คะแนน</span></span><i class="service-state optional"></i></button>
+          <button class="service-item" title="เชื่อมต่อแล้ว แต่ยังไม่ใช้ในคะแนนหลัก"><span class="service-mark">TE</span><span class="service-copy"><b>telco</b><span>เชื่อมต่อ · ยังไม่ใช้คะแนน</span></span><i class="service-state optional"></i></button>
+          <button class="service-item" title="เชื่อมต่อแล้ว แต่ยังไม่ใช้ในคะแนนหลัก"><span class="service-mark">TR</span><span class="service-copy"><b>traffic</b><span>เชื่อมต่อ · ยังไม่ใช้คะแนน</span></span><i class="service-state optional"></i></button>
+          <button class="service-item" title="เชื่อมต่อแล้ว แต่ยังไม่ใช้ในคะแนนหลัก"><span class="service-mark">FI</span><span class="service-copy"><b>fire</b><span>เชื่อมต่อ · ยังไม่ใช้คะแนน</span></span><i class="service-state optional"></i></button>
+          <button class="service-item" title="เชื่อมต่อแล้ว แต่ยังไม่ใช้ในคะแนนหลัก"><span class="service-mark">HO</span><span class="service-copy"><b>hospital</b><span>เชื่อมต่อ · ยังไม่ใช้คะแนน</span></span><i class="service-state optional"></i></button>
+          <button class="service-item" title="งานส่งออกไม่ใช่ data source"><span class="service-mark">EX</span><span class="service-copy"><b>exports</b><span>export job · ไม่ใช่ data source</span></span><i class="service-state optional"></i></button>
+          </div>
+          <div class="service-legend"><span><i></i>ใช้ในคะแนน</span><span><i class="optional"></i>เสริม</span></div>
+        </details>
+        <div class="nav-label" style="margin:18px 10px 8px">Project</div>
+        <nav class="nav">
+          <button><svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-width="1.8" d="M12 3 4 7v5c0 4.7 3.4 7.9 8 9 4.6-1.1 8-4.3 8-9V7l-8-4Zm0 5v4m0 4h.01"/></svg>คุณภาพข้อมูล</button>
+          <button><svg fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-width="1.8" d="m12 3 2.8 5.7L21 9.6l-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9L12 3Z"/></svg>เกณฑ์การคัดเลือก</button>
+        </nav>
+        <div class="sidebar-foot"><div class="user"><div class="avatar">G4</div><div><b style="color:#fff">Group 4</b><br><span>Data analyst workspace</span></div></div></div>
+      </aside>
+      <div class="menu-backdrop" id="menuBackdrop" aria-hidden="true"></div>
+      <main class="main flex-1">
+        <header class="topbar"><div class="crumb"><button class="mobile-menu" id="mobileMenu" aria-label="เปิดเมนูนำทาง" aria-expanded="false"><svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-width="1.8" d="M4 6h16M4 12h16M4 18h16"/></svg></button><b>Ubon Ratchathani</b><span>/ Premium retail location study</span></div><div class="top-actions"><div class="status"><i class="dot"></i>อัปเดตล่าสุด 2 นาทีที่แล้ว</div><div class="avatar">ก4</div></div></header>
+        <div class="content mx-auto page-enter" id="mainContent">
+          <div class="title-row">
+            <div><h1>ภาพรวมทำเล <span style="color:var(--mint-deep)">/</span> ร้านสินค้าพรีเมียม</h1><p class="subtitle">เปรียบเทียบโอกาสเข้าถึงลูกค้ารายได้สูงในรัศมี 2 กม. รอบห้องเช่า</p></div>
+            <div class="title-actions"><button class="btn">↗ ส่งออกรายงาน</button></div>
+          </div>
+          <section class="kpis grid">
+            <div class="card kpi"><div class="kpi-head">ห้องเช่าที่วิเคราะห์ <span class="kpi-icon">⌗</span></div><strong>7 <span class="trend">ครบถ้วน</span></strong></div>
+            <div class="card kpi"><div class="kpi-head">ลูกค้าเป้าหมายรวม <span class="kpi-icon" style="color:var(--mint-deep)">♧</span></div><strong>24,860 <span class="trend">คน</span></strong></div>
+            <div class="card kpi"><div class="kpi-head">ค่าเฉลี่ยต่อทำเล <span class="kpi-icon" style="color:var(--orange)">◌</span></div><strong>3,551 <span class="trend">คน / จุด</span></strong></div>
+            <div class="card kpi"><div class="kpi-head">คุณภาพข้อมูล <span class="kpi-icon" style="color:#5da66a">✓</span></div><strong>94% <span class="trend">ดีมาก</span><span class="data-label">ตัวอย่าง</span></strong></div>
+          </section>
+          <div class="workspace grid">
+            <article class="card recommendation">
+              <div class="eyebrow">Top recommendation · ผลจาก integration <span class="data-label">ตัวอย่างข้อมูล</span></div>
+              <div class="rec-main"><div><h2>RE283305</h2><p class="rec-text">ตัวเลือกที่เหมาะสมที่สุดจากจำนวนลูกค้าเป้าหมายรวมในรัศมี 2 กม. โดยรวมข้อมูลแรงงานและประชากรหมู่บ้านรายได้สูง</p></div><div class="score"><div><strong>6,480</strong><small>คนเป้าหมาย</small></div></div></div>
+              <div class="rec-details"><div class="rec-detail"><b>18,300 ฿</b><span>ค่าเช่า / เดือน</span></div><div class="rec-detail"><b>87 ตร.ม.</b><span>พื้นที่ใช้สอย</span></div><div class="rec-detail"><b>2.0 กม.</b><span>รัศมีวิเคราะห์</span></div><div class="rec-detail"><b>2568</b><span>ปีข้อมูลหมู่บ้าน</span></div></div>
+              <div class="score-breakdown"><div class="score-source"><span>ลูกค้าจากแรงงาน</span><b>3,920 คน</b></div><div class="score-source"><span>ประชากรหมู่บ้านรายได้สูง</span><b>2,560 คน</b></div></div>
+            </article>
+            <article class="card map-card"><div class="card-title"><h3>แผนที่โอกาสทางการตลาด</h3><span class="data-label">รัศมี 2 กม.</span></div><div class="mini-map"><div class="map-road"></div><div class="pin main-pin"></div><div class="pin p2"></div><div class="pin p3"></div><div class="map-label">RE283305 · อันดับ 1</div><div class="map-legend"><span><i></i>ห้องเช่า</span><span><i class="blue"></i>แรงงาน</span><span><i class="gold"></i>หมู่บ้าน</span></div></div></article>
+          </div>
+          <section class="card ranking section overflow-x-auto" id="ranking">
+            <div class="section-heading"><div><h2>อันดับห้องเช่าตามลูกค้าเป้าหมาย</h2><p class="table-note">คะแนน = พนักงานรายได้ ≥ 35,000 บาท + ประชากรหมู่บ้านรายได้ ≥ 100,000 บาท/ปี</p></div><div class="filters"><input class="search" id="search" placeholder="ค้นหารหัสประกาศ..." /><select class="filter" id="sort"><option value="score">เรียงตามคะแนน</option><option value="rent">ค่าเช่าต่ำสุด</option><option value="area">พื้นที่มากสุด</option></select></div></div>
+            <table><thead><tr><th>#</th><th>ห้องเช่า</th><th>ประเภท</th><th>ค่าเช่า</th><th>พื้นที่</th><th>ลูกค้าเป้าหมายรวม</th><th>สัดส่วนโอกาส</th><th>สถานะ</th></tr></thead><tbody id="listingRows">
+              <tr class="highlight" tabindex="0" role="button" aria-label="ดูรายละเอียด RE283305" data-listing="RE283305" data-score="6480" data-rent="18300" data-area="87" data-workers="3920" data-villagers="2560"><td><span class="rank one">1</span></td><td class="listing">RE283305<span>15.193104, 104.867352</span></td><td>อาคารพาณิชย์</td><td>18,300 ฿</td><td>87 ตร.ม.</td><td class="value">6,480 คน</td><td class="bar-cell"><span class="bar"><i class="top" style="width:100%"></i></span>100%</td><td><span class="badge">แนะนำ</span></td></tr>
+              <tr tabindex="0" role="button" aria-label="ดูรายละเอียด RE545465" data-listing="RE545465" data-score="4920" data-rent="14800" data-area="78" data-workers="2870" data-villagers="2050"><td><span class="rank">2</span></td><td class="listing">RE545465<span>15.179359, 104.860392</span></td><td>อาคารพาณิชย์</td><td>14,800 ฿</td><td>78 ตร.ม.</td><td class="value">4,920 คน</td><td class="bar-cell"><span class="bar"><i style="width:76%"></i></span>76%</td><td>—</td></tr>
+              <tr tabindex="0" role="button" aria-label="ดูรายละเอียด RE776921" data-listing="RE776921" data-score="4180" data-rent="13200" data-area="94" data-workers="2410" data-villagers="1770"><td><span class="rank">3</span></td><td class="listing">RE776921<span>15.191297, 104.888684</span></td><td>ห้องแถว</td><td>13,200 ฿</td><td>94 ตร.ม.</td><td class="value">4,180 คน</td><td class="bar-cell"><span class="bar"><i style="width:65%"></i></span>65%</td><td>—</td></tr>
+              <tr tabindex="0" role="button" aria-label="ดูรายละเอียด RE868352" data-listing="RE868352" data-score="3540" data-rent="21800" data-area="101" data-workers="2090" data-villagers="1450"><td><span class="rank">4</span></td><td class="listing">RE868352<span>15.201260, 104.870812</span></td><td>พื้นที่ร้านค้า</td><td>21,800 ฿</td><td>101 ตร.ม.</td><td class="value">3,540 คน</td><td class="bar-cell"><span class="bar"><i style="width:55%"></i></span>55%</td><td>—</td></tr>
+              <tr tabindex="0" role="button" aria-label="ดูรายละเอียด RE890189" data-listing="RE890189" data-score="2810" data-rent="15700" data-area="101" data-workers="1680" data-villagers="1130"><td><span class="rank">5</span></td><td class="listing">RE890189<span>15.197412, 104.888621</span></td><td>อาคารพาณิชย์</td><td>15,700 ฿</td><td>101 ตร.ม.</td><td class="value">2,810 คน</td><td class="bar-cell"><span class="bar"><i style="width:43%"></i></span>43%</td><td>—</td></tr>
+              <tr tabindex="0" role="button" aria-label="ดูรายละเอียด RE801226" data-listing="RE801226" data-score="1750" data-rent="9100" data-area="56" data-workers="1020" data-villagers="730"><td><span class="rank">6</span></td><td class="listing">RE801226<span>15.183834, 104.858836</span></td><td>พื้นที่ร้านค้า</td><td>9,100 ฿</td><td>56 ตร.ม.</td><td class="value">1,750 คน</td><td class="bar-cell"><span class="bar"><i style="width:27%"></i></span>27%</td><td>—</td></tr>
+              <tr tabindex="0" role="button" aria-label="ดูรายละเอียด RE880327" data-listing="RE880327" data-score="1180" data-rent="7500" data-area="50" data-workers="690" data-villagers="490"><td><span class="rank">7</span></td><td class="listing">RE880327<span>15.192047, 104.849959</span></td><td>ตึกแถว</td><td>7,500 ฿</td><td>50 ตร.ม.</td><td class="value">1,180 คน</td><td class="bar-cell"><span class="bar"><i style="width:18%"></i></span>18%</td><td>—</td></tr>
+            </tbody></table>
+          </section>
+          <section class="detail-panel" id="listingDetail" aria-live="polite">
+            <div class="detail-head"><div><h3 id="detailTitle">รายละเอียดห้องเช่า</h3><p id="detailSubtitle">เลือกแถวในตารางเพื่อดู breakdown ของคะแนน</p></div><button class="detail-close" id="detailClose" aria-label="ปิดรายละเอียด">×</button></div>
+            <div class="detail-grid"><div class="detail-metric"><span>ลูกค้าจากแรงงาน</span><b id="detailWorkers">—</b></div><div class="detail-metric"><span>ประชากรหมู่บ้าน</span><b id="detailVillagers">—</b></div><div class="detail-metric"><span>คะแนนรวม</span><b id="detailScore">—</b></div><div class="detail-metric"><span>วิธีคำนวณ</span><b>Haversine · 2 กม.</b></div></div>
+          </section>
+          <div class="lower-grid section" id="data">
+            <article class="card chart-card"><div class="card-title"><h3>ลูกค้าเป้าหมายรายทำเล</h3><a href="#ranking">รายละเอียด →</a></div><div class="chart-wrap"><div class="chart-col"><i style="height:100%"></i><span>RE30</span></div><div class="chart-col"><i style="height:76%"></i><span>RE54</span></div><div class="chart-col"><i style="height:65%"></i><span>RE77</span></div><div class="chart-col"><i style="height:55%"></i><span>RE86</span></div><div class="chart-col"><i style="height:43%"></i><span>RE89</span></div><div class="chart-col"><i style="height:27%"></i><span>RE80</span></div><div class="chart-col"><i style="height:18%"></i><span>RE88</span></div></div><div class="legend"><span><i class="mint"></i>อันดับ 1</span><span><i></i>ห้องเช่าอื่น</span></div></article>
+            <article class="card pipeline"><div class="card-title"><h3>Data flow หลัก</h3><a href="#data">ดู lineage →</a></div><div class="pipeline-list"><div class="pipe"><div class="pipe-icon">⌁</div><div class="pipe-text"><b>Real estate</b><span>7 listings · 2 นาทีที่แล้ว</span></div><span class="pipe-status">ใช้คะแนน</span></div><div class="pipe"><div class="pipe-icon">♧</div><div class="pipe-text"><b>Labor</b><span>1,284 records · weighted</span></div><span class="pipe-status">ใช้คะแนน</span></div><div class="pipe"><div class="pipe-icon">◎</div><div class="pipe-text"><b>Villages</b><span>ปี 2568 · 342 หมู่บ้าน</span></div><span class="pipe-status">ใช้คะแนน</span></div><div class="pipe"><div class="pipe-icon">↗</div><div class="pipe-text"><b>Integration</b><span>Haversine 2 กม. · run 2 นาทีที่แล้ว</span></div><span class="pipe-status">เสร็จแล้ว</span></div></div></article>
+            <article class="card quality"><div class="card-title"><h3>คุณภาพข้อมูล</h3><a href="#data">ดูปัญหา →</a></div><div class="quality-score"><strong>94%</strong><p>ความสมบูรณ์<br>ของข้อมูลทั้งหมด</p></div><div class="quality-bar"><i></i></div><div class="quality-items"><span>ครบถ้วน<b>98%</b></span><span>ถูกต้อง<b>95%</b></span><span>ทันสมัย<b>89%</b></span></div><div class="warning"><span>!</span><div><b>มีข้อควรตรวจสอบ</b>หมู่บ้าน 12 รายการใช้ข้อมูล fallback ปี 2567</div></div></article>
+          </div>
+        </div>
+      </main>
+    </div>
+    <script>
+      const buttons = document.querySelectorAll(".nav button[data-tab]");
+      buttons.forEach((button) => button.addEventListener("click", () => {
+        buttons.forEach((item) => item.classList.remove("active"));
+        button.classList.add("active");
+        setMenuOpen(false);
+        replayEntrance();
+        if (button.dataset.tab === "ranking") document.querySelector("#ranking").scrollIntoView({ behavior: "smooth" });
+        if (button.dataset.tab === "overview") window.scrollTo({ top: 0, behavior: "smooth" });
+        if (button.dataset.tab === "data") document.querySelector(".pipeline").scrollIntoView({ behavior: "smooth" });
+      }));
+      document.querySelectorAll(".service-item").forEach((item) => item.addEventListener("click", () => {
+        document.querySelectorAll(".service-item").forEach((service) => service.classList.remove("active"));
+        item.classList.add("active");
+        setMenuOpen(false);
+      }));
+      const mobileMenu = document.querySelector("#mobileMenu");
+      const drawerClose = document.querySelector("#drawerClose");
+      const menuBackdrop = document.querySelector("#menuBackdrop");
+      function setMenuOpen(isOpen) {
+        document.body.classList.toggle("menu-open", isOpen);
+        mobileMenu.setAttribute("aria-expanded", String(isOpen));
+        if (window.innerWidth <= 760) {
+          if (isOpen) drawerClose.focus();
+          else mobileMenu.focus();
+        }
+      }
+      mobileMenu.addEventListener("click", () => setMenuOpen(!document.body.classList.contains("menu-open")));
+      drawerClose.addEventListener("click", () => setMenuOpen(false));
+      menuBackdrop.addEventListener("click", () => setMenuOpen(false));
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") setMenuOpen(false);
+        if (event.key !== "Tab" || !document.body.classList.contains("menu-open")) return;
+        const focusable = [...document.querySelectorAll(".sidebar button, .sidebar summary, .sidebar [href]")].filter((item) => !item.disabled);
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      });
+      const supportingServices = document.querySelector(".service-group");
+      if (window.innerWidth > 760) supportingServices.open = true;
+      const search = document.querySelector("#search");
+      const sort = document.querySelector("#sort");
+      const body = document.querySelector("#listingRows");
+      const mainContent = document.querySelector("#mainContent");
+      const listingDetail = document.querySelector("#listingDetail");
+      const detailClose = document.querySelector("#detailClose");
+      const detailFields = {
+        title: document.querySelector("#detailTitle"),
+        subtitle: document.querySelector("#detailSubtitle"),
+        workers: document.querySelector("#detailWorkers"),
+        villagers: document.querySelector("#detailVillagers"),
+        score: document.querySelector("#detailScore"),
+      };
+      function openListingDetail(row) {
+        detailFields.title.textContent = `รายละเอียด ${row.dataset.listing}`;
+        detailFields.subtitle.textContent = `${row.cells[2].textContent} · ค่าเช่า ${row.dataset.rent.replace(/\B(?=(\d{3})+(?!\d))/g, ",")} ฿ · ${row.dataset.area} ตร.ม.`;
+        detailFields.workers.textContent = `${Number(row.dataset.workers).toLocaleString("th-TH")} คน`;
+        detailFields.villagers.textContent = `${Number(row.dataset.villagers).toLocaleString("th-TH")} คน`;
+        detailFields.score.textContent = `${Number(row.dataset.score).toLocaleString("th-TH")} คน`;
+        listingDetail.classList.add("open");
+        listingDetail.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+      document.querySelectorAll("tr[data-listing]").forEach((row) => {
+        row.addEventListener("click", () => openListingDetail(row));
+        row.addEventListener("keydown", (event) => {
+          if (event.key === "Enter" || event.key === " ") {
+            event.preventDefault();
+            openListingDetail(row);
+          }
+        });
+      });
+      detailClose.addEventListener("click", () => listingDetail.classList.remove("open"));
+      function replayEntrance() {
+        mainContent.classList.remove("page-enter");
+        void mainContent.offsetWidth;
+        mainContent.classList.add("page-enter");
+      }
+      window.addEventListener("pageshow", replayEntrance);
+      function updateRows() {
+        const query = search.value.toLowerCase();
+        [...body.rows].sort((a, b) => Number(b.dataset[sort.value]) - Number(a.dataset[sort.value])).forEach((row) => body.appendChild(row));
+        [...body.rows].forEach((row, index) => {
+          row.classList.toggle("hidden", !row.innerText.toLowerCase().includes(query));
+          row.querySelector(".rank").textContent = index + 1;
+        });
+      }
+      search.addEventListener("input", updateRows);
+      sort.addEventListener("change", updateRows);
+    </script>
+  </body>
+</html>
