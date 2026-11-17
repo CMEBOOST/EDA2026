@@ -1,9 +1,8 @@
 {% load static tailwind_tags %}
-{% load static %}
 <!DOCTYPE html>
 <html lang="th">
 <head>
-    <title>Django Tailwind</title>
+    <title>{% block title %}{% endblock %}</title>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -18,25 +17,27 @@
 </head>
 
 <body class="min-h-screen bg-gray-50 text-black font-sans leading-normal tracking-normal">
-    <sidebar class="fixed top-0 left-0 w-64 h-full bg-gray-800 text-white p-4">
-        <div class="px-3 py-2 bg-blue-300 rounded text-center">
-            <h1 class="text-xl text-black font-bold">EDA - 2026</h1>
+    <div class="flex min-h-screen">
+        <aside class="fixed top-0 left-0 z-30 w-64 h-full bg-gray-800 text-white p-4">
+            <div class="px-3 py-2 bg-blue-300 rounded text-center">
+                <h1 class="text-xl text-black font-bold">EDA - 2026</h1>
+            </div>
+            <ul class="mt-4">
+                <li><a href="#" class="block rounded py-2 px-4 hover:bg-gray-700">โจทย์</a></li>
+                <li><a href="#" class="block rounded py-2 px-4 hover:bg-gray-700">About</a></li>
+                <li><a href="#" class="block rounded py-2 px-4 hover:bg-gray-700">Contact</a></li>
+            </ul>
+        </aside>
+        {% comment %} เดี่ยวกลับมาเช็คเรื่อง z index นะเบบี๋ {% endcomment %}
+        <div class="flex flex-col flex-1">
+            <nav class="fixed top-0 left-64 right-0 z-20 h-16 bg-white shadow-md flex items-center px-4">
+                <h1 class="text-lg font-bold">Grop 4 / Ubon Ratchathani University</h1>
+            </nav>
+            <main class="relative z-0 p-8 ml-64 mt-16">
+                {% block content %}
+                {% endblock %}
+            </main>
         </div>
-        <ul class="mt-4">
-            <li><a href="#" class="block rounded py-2 px-4 hover:bg-gray-700">โจทย์</a></li>
-            <li><a href="#" class="block rounded py-2 px-4 hover:bg-gray-700">About</a></li>
-            <li><a href="#" class="block rounded py-2 px-4 hover:bg-gray-700">Contact</a></li>
-        </ul>
-    </sidebar>
-    <div class="flex flex-col">
-        <nav class="fixed top-0 left-64 right-0 h-16 bg-white shadow-md flex items-center px-4">
-            <h1 class="text-lg font-bold">Grop 4 / Ubon Ratchathani University</h1>
-        </nav>
-        <main class="flex-1 p-8 ml-64 mt-16 h-full">
-            {% block content %}
-            {% endblock %}
-        </main>
     </div>
-</div>
 </body>
 </html>
