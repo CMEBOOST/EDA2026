@@ -1,3 +1,6 @@
+const defaultTheme = require('tailwindcss/defaultTheme')
+
+
 module.exports = {
     content: [
         // Templates within theme app (e.g. base.html)
@@ -11,4 +14,14 @@ module.exports = {
         // Include Python files that might contain Tailwind CSS classes
         '../../**/*.py'
     ],
+    content: ['./templates/**/*.html', './**/templates/**/*.html'],
+
+  theme: {
+    extend: {
+      fontFamily: {
+        sans: ['"IBM Plex Sans Thai"', ...defaultTheme.fontFamily.sans],
+        plex: ['"IBM Plex Sans Thai"', 'sans-serif'],
+      },
+    },
+  },
 }

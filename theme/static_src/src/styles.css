@@ -8,3 +8,8 @@
   * the scope of this path.
   */
 @source "../../../**/*.{html,py,js}";
+
+@theme {
+  --font-sans: "IBM Plex Sans Thai", ui-sans-serif, system-ui, sans-serif;
+  --font-plex: "IBM Plex Sans Thai", sans-serif;
+}
