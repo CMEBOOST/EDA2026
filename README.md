@@ -1,130 +1,177 @@
-# Group 4 Data Integration
+# Group 4 Data Integration — Atlas Location Intelligence
 
-โปรเจกต์บูรณาการข้อมูลสำหรับเลือกทำเลห้องเช่าที่เหมาะสมกับ
-ร้านสินค้านำเข้าและอาหารพรีเมียมในจังหวัดอุบลราชธานี
+โปรเจกต์บูรณาการข้อมูลเชิงพื้นที่ (Location Intelligence) สำหรับคัดเลือกทำเลห้องเช่าที่เหมาะสมที่สุดสำหรับ **ร้านสินค้านำเข้าและอาหารพรีเมียม ในจังหวัดอุบลราชธานี**
 
-## เป้าหมายของโครงการ
+---
 
-จัดอันดับห้องเช่า 7 แห่งจากจำนวนลูกค้าเป้าหมายภายในรัศมี 2 กิโลเมตร
-โดยคำนวณจาก:
+## 🎯 1. เป้าหมายของโครงการและเกณฑ์ตัดสิน
 
-1. จำนวนพนักงานที่มีเงินเดือนตั้งแต่ 35,000 บาท
-   และสถานที่ทำงานอยู่ภายในรัศมี 2 กิโลเมตร
-2. จำนวนประชากรของหมู่บ้านที่มีรายได้เฉลี่ยต่อคนตั้งแต่
-   100,000 บาทต่อปี และอยู่ภายในรัศมี 2 กิโลเมตร
+คัดเลือกและจัดอันดับห้องเช่าทั้ง **7 แห่ง** จากจำนวนลูกค้าเป้าหมายภายใน **รัศมี 2 กิโลเมตร** โดยคำนวณจาก:
 
-ใช้ข้อมูลหมู่บ้านปี 2568 เป็นหลัก และใช้ปี 2567 เป็นข้อมูลสำรอง
-เมื่อไม่มีข้อมูลปี 2568
+$$\text{ลูกค้าเป้าหมาย (คน)} = \text{แรงงานเงินเดือน } \ge 35,000 \text{ บ.} + \text{ประชากร จปฐ. รายได้เฉลี่ย } \ge 100,000 \text{ บ./ปี}$$
 
-## เทคโนโลยี
+1. **ฝั่งคนทำงาน (Labor API):**
+   - นับพนักงานที่มีเงินเดือนตั้งแต่ **35,000 บาทขึ้นไป**
+   - สถานที่ทำงาน (พิกัดบริษัท) อยู่ใน **รัศมี 2 กิโลเมตร** จากห้องเช่า
+   - ข้อมูลเป็นกลุ่มตัวอย่าง **ต้องนำค่า `sample_weight` มาถ่วงน้ำหนัก** เพื่อประมาณการประชากรจริง
+2. **ฝั่งผู้อยู่อาศัย (Villages Data):**
+   - ประชากรของหมู่บ้านที่มีรายได้เฉลี่ยต่อคนตั้งแต่ **100,000 บาทต่อปีขึ้นไป**
+   - พิกัดหมู่บ้านอยู่ใน **รัศมี 2 กิโลเมตร** จากห้องเช่า
+   - ใช้ข้อมูล จปฐ. **ปี 2568 เป็นหลัก** และใช้ **ปี 2567 เป็นข้อมูลสำรอง** เมื่อไม่มีข้อมูลปี 2568
+3. **การตัดสิน:** คัดเลือกห้องเช่าที่มีค่าลูกค้าเป้าหมายรวม **สูงสุด**
 
-- Django: Backend และ web application
-- Tailwind CSS: การออกแบบหน้าเว็บ
-- `uv`: จัดการ Python environment และ dependencies
-- `httpx`: เรียก external APIs
-- Pydantic: ตรวจสอบและ normalize ข้อมูล
+---
 
-## สถาปัตยกรรม
+## 📊 2. สถานะความคืบหน้าของโปรเจกต์ (Current Progress Roadmap)
 
-ใช้ Django project เดียวและแยก app ตามความรับผิดชอบของแต่ละ service
+| Service / App | หน้าที่และบทบาทในโจทย์ | สถานะ | หมายเหตุสำคัญ |
+| :--- | :--- | :---: | :--- |
+| **`realestate`** | ดึงข้อมูลห้องเช่า 7 แห่ง, สเปก, พิกัด | ✅ เสร็จแล้ว | Scrape HTML + Caching + Overview Map + DB Fallback |
+| **`labor`** | ข้อมูลนายจ้าง, ลูกจ้างตัวอย่าง, พิกัดบริษัท | ✅ เสร็จแล้ว | Offset API + Pydantic Schemas + Residence Heatmap |
+| **`villages`** | ข้อมูล จปฐ. รายได้และประชากรหมู่บ้าน | ⏳ รอดำเนินการ | อ่านไฟล์ Excel จปฐ. (ใช้ปี 68 สำรอง 67) |
+| **`integration`** | คำนวณระยะทาง Haversine 2 กม. และจัดอันดับ 7 ห้อง | ⏳ รอดำเนินการ | รวมตัวเลขแรงงาน + จปฐ. เพื่อเลือกห้องที่ดีที่สุด |
+| **`services เสริม`** | `pos`, `weather`, `traffic`, `hospital` ฯลฯ | ⚪ บริบทเสริม | สำหรับแสดงข้อมูลบริบทเพิ่มเติมใน Dashboard |
+
+---
+
+## 🏗️ 3. สถาปัตยกรรมและโครงสร้างไฟล์ (Project Architecture)
+
+ใช้ Django project เดียวและแยก Django app ตามความรับผิดชอบของแต่ละ Service:
 
 ```text
 group4/
 ├─ manage.py
-├─ config/                  # settings และ URL หลัก
-├─ core/                    # shared infrastructure
-│  ├─ http_client.py        # shared HTTP client สำหรับทุก app
-│  ├─ exceptions.py         # exception กลาง
-│  └─ schemas/              # Pydantic schemas
+├─ config/                  # Settings และ URL Routing หลักของ Django
+├─ core/                    # Shared Infrastructure กลาง (ห้ามแก้ไขโดยพลการ)
+│  ├─ http_client.py        # Shared HTTP Client กลางสำหรับทุก App
+│  ├─ schemas.py            # Pydantic Schemas กลางสำหรับ Validate ข้อมูล
+│  └─ settings.py           # Pydantic Settings โหลดคอนฟิกจาก .env
 ├─ apps/
-│  ├─ realestate/           # ประกาศห้องเช่า
-│  ├─ labor/                # ข้อมูลแรงงาน
-│  ├─ villages/             # ข้อมูลหมู่บ้าน
-│  └─ integration/          # รวมข้อมูลและจัดอันดับ
-├─ templates/               # shared templates
-├─ static/                  # Tailwind CSS และ static assets
-├─ pyproject.toml
+│  ├─ realestate/           # จัดการข้อมูลห้องเช่า 7 แห่ง
+│  ├─ labor/                # จัดการข้อมูลแรงงานและนายจ้าง
+│  ├─ villages/             # จัดการข้อมูลหมู่บ้าน จปฐ.
+│  └─ integration/          # คำนวณระยะทางและจัดอันดับห้องเช่า
+├─ templates/               # Shared HTML Templates (Tailwind CSS)
+│  ├─ base.html             # Layout หลัก (Sidebar + Header)
+│  ├─ realestate/           # หน้าเว็บห้องเช่า
+│  └─ labor/                # หน้าเว็บแรงงาน
+├─ theme/                   # Tailwind CSS Theme Application
+├─ pyproject.toml           # การจัดการ Dependencies ด้วย uv
 ├─ uv.lock
-├─ plan.md
-└─ AGENTS.md
+├─ .env.example
+├─ AGENTS.md                # กฎและข้อตกลงการพัฒนาของทีม
+└─ README.md
 ```
 
-### Data flow
-
+### Data Flow มาตรฐาน
 ```text
-External service
-  → httpx ผ่าน core/http_client.py
-  → app parser
-  → Pydantic schema
-  → normalized data
-  → integration
-  → Django template
+External API / Web
+  → เรียกผ่าน core/http_client.py (Shared Client)
+  → App Parser (apps/<service>/services.py)
+  → Validate ผ่าน Pydantic Schema (core/schemas.py)
+  → บันทึกลง Django Cache (django.core.cache)
+  → ส่งต่อไปยัง apps/integration (เพื่อคำนวณ)
+  → แสดงผลบน Django Template (พร้อมระบุ Badge แหล่งข้อมูล)
 ```
 
-ทุก app ต้องใช้ shared HTTP client และไม่เรียก `httpx` ซ้ำโดยตรง
-การเรียก API ต้องมี timeout ตรวจสอบ status code และจัดการ error อย่างชัดเจน
+---
 
-## หน้าหลักที่วางแผนไว้
+## 📐 4. มาตรฐานการเขียนโค้ดร่วมกัน (Team Coding Standards)
 
-```text
-/                         ภาพรวมและคำอธิบายโจทย์
-/services/realestate/     ข้อมูลประกาศห้องเช่า
-/services/labor/          ข้อมูลแรงงาน
-/services/villages/       ข้อมูลหมู่บ้าน
-/services/<service>/      ข้อมูล service อื่น
-/integration/             รายละเอียดการรวมข้อมูล
-/result/                  ตารางจัดอันดับและห้องที่เลือก
-```
+เพื่อให้การทำงานร่วมกันเป็นระเบียบและโค้ดไม่ตีกัน สมาชิกทุกคนต้องปฏิบัติตามมาตรฐานนี้:
 
-หน้าเว็บจะใช้ dashboard layout ที่มี sidebar สำหรับเลือก service
-และเปิดดูผลการวิเคราะห์ได้จากเมนูเดียวกัน
+1. **Shared HTTP Client (`core/http_client.py`)**:
+   - ทุก App **ต้องเรียก external API ผ่าน `http_client` ตัวกลางเท่านั้น** (ห้าม `import httpx` แยกยิงตรงเอง)
+   - ตัวอย่างการใช้งาน:
+     ```python
+     from core.http_client import http_client
+     response = http_client.get(url, params=params, auth=auth)
+     ```
+2. **Pydantic Validation (`core/schemas.py`)**:
+   - ทุก Service ต้องกำหนด Schema เพื่อ Validate Type และช่วงพิกัดให้เป็นตัวเลขที่ถูกต้องก่อนส่งต่อ
+3. **Caching & Data Source Badge (`data_from`)**:
+   - ทุก Service ต้องมีระบบแคช และตั้งชื่อ `cache_key` ให้สอดคล้องกับพารามิเตอร์ของแต่ละ Service (เนื่องจากไม่ใช่ทุก Service จะมี `offset`/`limit` เช่น บาง Service อาจแบ่งหน้าด้วย `page`, ข้อมูล จปฐ. อาจแบ่งตาม `year`, หรือหากเป็นข้อมูลชุดเดียวคงที่ สามารถใช้ชื่อ Service และ Version ได้โดยตรง เช่น `realestate:listings:v2`) เพื่อป้องกันไม่ให้ข้อมูลแคชทับซ้อนกัน
+   - Function ใน `services.py` ต้องคืนค่าสถานะ `data_from` (`"api"`, `"cache"`, `"database"`) ออกมาด้วยเสมอ
+   - หน้าบ้าน (Template) ต้องแสดงป้าย Badge บอกแหล่งที่มาของข้อมูล (สดจาก API / แคช / สำรองจากฐานข้อมูล) เพื่อความโปร่งใสของคุณภาพข้อมูล
+4. **UI & Templates**:
+   - ใช้ Tailwind CSS และสืบทอดจาก `templates/base.html`
 
-## การติดตั้งและเริ่มต้นใช้งาน
+---
 
-ส่วนนี้เป็นคำสั่งเป้าหมายของโปรเจกต์ เมื่อ Django project ถูกสร้างแล้ว
+## 🗺️ 5. แผนผังเส้นทาง URL (Routing Map)
 
-ติดตั้ง dependencies:
+| Path | หน้าเว็บ | ฟังก์ชันการทำงาน |
+| :--- | :--- | :--- |
+| `/` | **ประกาศห้องเช่า (Real Estate)** | รายละเอียดโจทย์กลุ่ม 4, สเปกห้องเช่า 7 แห่ง, แผนที่ Leaflet |
+| `/labor/` | **ข้อมูลแรงงาน (Labor)** | สถานประกอบการ 16 แห่ง, Heatmap ที่พักอาศัยคนเงินเดือน $\ge 35k$ |
+| `/villages/` | **ข้อมูลหมู่บ้าน (Villages)** | ข้อมูล จปฐ. ปี 68/67 (กำลังพัฒนา) |
+| `/integration/`| **การบูรณาการข้อมูล (Integration)** | คำนวณรัศมี 2 กม. และผลจัดอันดับ (กำลังพัฒนา) |
+| `/admin/` | **Django Admin** | ระบบจัดการฐานข้อมูลหลังบ้าน |
 
-```powershell
-uv sync
-```
+---
 
-สร้างไฟล์ environment จากตัวอย่าง:
+## 🚀 6. การติดตั้งและเริ่มต้นใช้งาน (Getting Started)
 
-```powershell
-Copy-Item .env.example .env
-```
+### ความต้องการพื้นฐาน
+- Python >= 3.13
+- [`uv`](https://github.com/astral-sh/uv) (เครื่องมือจัดการ Environment และ Package)
 
-กำหนด URL และ credential ของแต่ละ service ใน `.env`
-ห้าม commit ค่า API key, password หรือ token จริงลง repository
+### ขั้นตอนติดตั้ง
+1. Clone repository:
+   ```powershell
+   git clone <repo-url>
+   cd EDA2026
+   ```
+2. ติดตั้ง Dependencies ทั้งหมดผ่าน `uv`:
+   ```powershell
+   uv sync
+   ```
+3. คัดลอกและตั้งค่า Environment Variables:
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+   *กรอก `X_API_Key` และ `client_secret` ของคุณลงในไฟล์ `.env`*
 
-รัน Django:
+4. รัน Database Migration:
+   ```powershell
+   uv run python manage.py migrate
+   ```
+5. รันเซิร์ฟเวอร์สำหรับพัฒนา:
+   ```powershell
+   uv run python manage.py runserver
+   ```
+   *เปิดเบราว์เซอร์ไปที่ `http://127.0.0.1:8000/`*
 
-```powershell
-uv run python manage.py runserver
-```
+6. (กรณีแก้ไขไฟล์ CSS/Tailwind) รันคำสั่ง Watcher:
+   ```powershell
+   uv run python manage.py tailwind start
+   ```
 
-## การพัฒนา
+---
 
-ก่อนเริ่มงานใหม่:
+## 🌿 7. กฎการทำงานร่วมกันผ่าน Git (Contribution Workflow)
 
-1. สร้างหรือ checkout branch `develop`
-2. สร้าง branch แยกสำหรับฟีเจอร์
-3. พัฒนาฟีเจอร์และเพิ่มการทดสอบที่เกี่ยวข้อง
-4. เปิด Pull Request ไปยัง `develop`
-5. ให้เพื่อนร่วมทีม review
-6. แก้ไขตามข้อเสนอแนะและรัน tests อีกครั้งก่อน merge
+เนื่องจากโปรเจกต์นี้มีผู้พัฒนาหลายคน เพื่อไม่ให้โค้ดทับซ้อนกัน ขอให้ปฏิบัติตามขั้นตอนอย่างเคร่งครัด:
 
-ห้ามพัฒนาฟีเจอร์ใหม่บน branch หลักโดยตรง และห้าม merge PR
-ของตนเองโดยไม่มีการ review
-
-## ขอบเขตการส่งมอบ
-
-- ตารางจัดอันดับห้องเช่าทั้ง 7 ห้อง
-- ค่าลูกค้าเป้าหมายและห้องที่ได้รับเลือก
-- แผนผังการเชื่อมข้อมูล
-- โค้ดดึงและรวมข้อมูลจาก service
-- กราฟสำรวจข้อมูลอย่างน้อย 3 ภาพ
-- รายงานปัญหาคุณภาพข้อมูลและวิธีจัดการ
-
-ดูรายละเอียดแผนงานได้ที่ [plan.md](./plan.md)
+1. **ห้าม Commit หรือ Push โค้ดตรงเข้า Branch `main` หรือ `develop` โดยเด็ดขาด**
+2. **การแตก Branch ใหม่เพื่อพัฒนาฟีเจอร์:**
+   - สลับและดึงโค้ดล่าสุดจาก `develop` ก่อนเสมอ:
+     ```powershell
+     git checkout develop
+     git pull origin develop
+     ```
+   - **แตก Branch ใหม่ตามรูปแบบ: `develop-[ชื่อของตัวเอง]`** เช่น:
+     ```powershell
+     git checkout -b develop-boost
+     ```
+     *(หรือกรณีทำหลาย Feature: `develop-boost-villages`, `develop-boost-integration`)*
+3. **การรวมโค้ดเข้าสู่ `develop`:**
+   - เมื่อพัฒนาและทดสอบเรียบร้อย ให้ Push กิ่งของตัวเองขึ้น Remote:
+     ```powershell
+     git push -u origin develop-boost
+     ```
+   - เปิด **Pull Request (PR)** จากกิ่ง `develop-[ชื่อของตัวเอง]` เข้าสู่ `develop`
+4. **การปล่อยงานขึ้น `main` (Production Branch) — ต้องมีคนช่วยดูเสมอ:**
+   - **ห้าม Push ตรงเข้า `main` ทุกกรณี**
+   - การอัปเดตโค้ดขึ้น `main` ต้องทำผ่านการเปิด **Pull Request (PR) จาก `develop` เข้าสู่ `main` เท่านั้น**
+   - **ต้องมีเพื่อนร่วมทีมช่วย Review & Approve เสมอ** พร้อมทั้งรันการทดสอบระบบ (Django Check / Test) ให้ผ่านเรียบร้อยก่อนจึงจะสามารถกด Merge เข้า `main` ได้
