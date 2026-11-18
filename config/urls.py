@@ -20,6 +20,7 @@ from django.conf import settings
 
 urlpatterns = [
     path('admin/', admin.site.urls),
+    #ให้เป็น root เว็ปเด้อตัวนี้เป็นโจทย์ห้ามแก้
     path('', include("apps.realestate.urls")),
 ]
 
