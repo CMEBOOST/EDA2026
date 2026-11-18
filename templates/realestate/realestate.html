@@ -1,8 +1,415 @@
 {% extends "base.html" %}
-{% block title %}Real Estate Listings{% endblock %}
+
+{% block title %}ประกาศห้องเช่า - บริบทโจทย์กลุ่ม 4{% endblock %}
 
 {% block content %}
+<!-- Leaflet CSS -->
+<link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+/>
 
-{{ soup }}
+<style>
+    /* ป้องกัน Leaflet ซ้อนทับ Navbar และ Sidebar ของ Base Template */
+    .leaflet-pane {
+        z-index: 1 !important;
+    }
+    .leaflet-top,
+    .leaflet-bottom {
+        z-index: 2 !important;
+    }
+    .leaflet-container {
+        font-family: inherit;
+    }
+</style>
 
+<div class="space-y-8">
+    <!-- Header & Breadcrumb -->
+    <div>
+        <nav class="mb-2 flex items-center space-x-2 text-sm text-slate-500">
+            <a href="/" class="hover:text-blue-600">หน้าหลัก</a>
+            <span>/</span>
+            <span class="text-slate-800 font-medium">บริการห้องเช่า (Real Estate)</span>
+        </nav>
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div>
+                <h1 class="text-2xl lg:text-3xl font-bold text-slate-900 tracking-tight">
+                    ประกาศห้องเช่าเป้าหมาย
+                </h1>
+                <p class="mt-1 text-sm text-slate-600">
+                    ข้อมูลห้องเช่า 7 แห่งในเขต จ.อุบลราชธานี เพื่อประเมินศักยภาพทำเลร้านค้าพรีเมียม
+                </p>
+            </div>
+            <div class="flex items-center space-x-2">
+                <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
+                    <span class="w-2 h-2 mr-1.5 rounded-full bg-emerald-500"></span>
+                    ดึงข้อมูลแล้ว 7 รายการ
+                </span>
+            </div>
+        </div>
+    </div>
+
+    <!-- 1. รายละเอียดโจทย์ ทั้งหมด (Project Brief Section) -->
+    <section class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-4 mb-5">
+            <div class="flex items-center space-x-3">
+                <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-900 text-white font-bold">
+                    4
+                </div>
+                <div>
+                    <h2 class="text-lg font-bold text-slate-900">
+                        {{ challenge.title|default:"โจทย์กลุ่ม 4: ร้านสินค้านำเข้าและอาหารพรีเมียม" }}
+                    </h2>
+                    <p class="text-xs text-slate-500">
+                        พื้นที่: จังหวัดอุบลราชธานี · ห้องเช่าที่ต้องพิจารณา: 7 ห้อง
+                    </p>
+                </div>
+            </div>
+            <span class="hidden md:inline-flex px-3 py-1 bg-blue-50 text-blue-700 text-xs font-medium rounded-lg border border-blue-100">
+                Data Integration Project
+            </span>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <!-- คอลัมน์ที่ 1: วัตถุประสงค์และบริบท -->
+            <div class="rounded-xl bg-slate-50 p-4 border border-slate-100">
+                <div class="flex items-center space-x-2 mb-2">
+                    <span class="text-blue-600 font-semibold text-sm">🎯 บริบทและกลุ่มเป้าหมาย</span>
+                </div>
+                <div class="text-sm text-slate-700 space-y-2 leading-relaxed">
+                    {% if challenge.brief %}
+                        {% for paragraph in challenge.brief %}
+                            <p>{{ paragraph }}</p>
+                        {% endfor %}
+                    {% else %}
+                        <p>ร้านขายสินค้าราคาสูง เป้าหมายคือคนรายได้สูง ทั้งคนที่ทำงานใกล้ร้านและคนที่อาศัยในหมู่บ้านรายได้สูงรอบร้าน</p>
+                    {% endif %}
+                </div>
+            </div>
+
+            <!-- คอลัมน์ที่ 2: เกณฑ์ตัดสิน (Decision Formula) -->
+            <div class="rounded-xl bg-amber-50/70 p-4 border border-amber-200/60">
+                <div class="flex items-center space-x-2 mb-2">
+                    <span class="text-amber-800 font-semibold text-sm">📐 เกณฑ์ตัดสินคัดเลือกทำเล (รัศมี 2 กม.)</span>
+                </div>
+                <div class="text-xs text-amber-950 space-y-2 leading-relaxed">
+                    <div class="p-2.5 rounded-lg bg-white/80 border border-amber-200 font-mono text-[11px] text-amber-900">
+                        <strong>ลูกค้าเป้าหมาย (คน) =</strong><br/>
+                        1. พนักงานเงินเดือน ≥ 35,000 บ. (ถ่วงน้ำหนัก sample_weight)<br/>
+                        + 2. ประชากรหมู่บ้านรายได้เฉลี่ย ≥ 100,000 บ./ปี (จปฐ. 2568 สำรอง 2567)
+                    </div>
+                    <p class="text-[11px] text-amber-800 mt-1">
+                        * คัดเลือกห้องเช่าที่มีค่าลูกค้าเป้าหมายรวม <strong>สูงสุด</strong> จากทั้ง 7 แห่ง
+                    </p>
+                </div>
+            </div>
+
+            <!-- คอลัมน์ที่ 3: สิ่งที่ต้องส่ง (Deliverables) -->
+            <div class="rounded-xl bg-emerald-50/60 p-4 border border-emerald-200/60">
+                <div class="flex items-center space-x-2 mb-2">
+                    <span class="text-emerald-800 font-semibold text-sm">📋 สิ่งที่ต้องส่งมอบ (Deliverables)</span>
+                </div>
+                <ul class="text-xs text-emerald-950 space-y-1.5 list-disc list-inside">
+                    {% if challenge.deliverables %}
+                        {% for item in challenge.deliverables %}
+                            <li class="leading-snug">{{ item }}</li>
+                        {% endfor %}
+                    {% else %}
+                        <li>ตารางจัดอันดับห้องเช่าทั้ง 7 ห้องและห้องที่เลือก</li>
+                        <li>แผนผังการเชื่อมข้อมูล (ตาราง, คอลัมน์, รัศมี 2 กม.)</li>
+                        <li>โค้ดดึงและรวมข้อมูลจากทุก service</li>
+                        <li>กราฟสำรวจข้อมูลอย่างน้อย 3 ภาพ</li>
+                        <li>รายงานปัญหาคุณภาพข้อมูลและวิธีจัดการ</li>
+                    {% endif %}
+                </ul>
+            </div>
+        </div>
+    </section>
+
+    <!-- Quick Stats Bar -->
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <span class="text-xs font-medium text-slate-500">จำนวนห้องเช่า</span>
+            <div class="mt-1 flex items-baseline">
+                <span class="text-2xl font-bold text-slate-900">{{ data|length }}</span>
+                <span class="ml-1 text-xs text-slate-600">แห่ง</span>
+            </div>
+        </div>
+        <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <span class="text-xs font-medium text-slate-500">ช่วงค่าเช่า</span>
+            <div class="mt-1 flex items-baseline">
+                <span class="text-xl font-bold text-slate-900">7.5k - 21.8k</span>
+                <span class="ml-1 text-xs text-slate-600">บาท/ด.</span>
+            </div>
+        </div>
+        <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <span class="text-xs font-medium text-slate-500">ช่วงขนาดพื้นที่</span>
+            <div class="mt-1 flex items-baseline">
+                <span class="text-xl font-bold text-slate-900">50 - 101</span>
+                <span class="ml-1 text-xs text-slate-600">ตร.ม.</span>
+            </div>
+        </div>
+        <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <span class="text-xs font-medium text-slate-500">รัศมีวิเคราะห์</span>
+            <div class="mt-1 flex items-baseline">
+                <span class="text-2xl font-bold text-blue-600">2.0</span>
+                <span class="ml-1 text-xs text-slate-600">กม.</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- 2. แผนที่ภาพรวมพร้อมทุก pin (Overview Map) -->
+    <section class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+        <div class="mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+                <h2 class="text-lg font-bold text-slate-900 flex items-center">
+                    <svg class="w-5 h-5 mr-2 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7" />
+                    </svg>
+                    แผนที่ภาพรวมตำแหน่งห้องเช่าทั้งหมด (Overview Map)
+                </h2>
+                <p class="text-xs text-slate-500">
+                    แสดงพิกัดของห้องเช่าทั้ง 7 รายการในเขต จ.อุบลราชธานี สามารถคลิกหมุดเพื่อดูข้อมูลสรุปได้
+                </p>
+            </div>
+            <div class="text-xs text-slate-500 font-mono">
+                Lat: 15.179° - 15.201° · Lon: 104.849° - 104.888°
+            </div>
+        </div>
+
+        <div
+            id="realestate-map"
+            class="w-full h-[460px] rounded-xl border border-slate-200 overflow-hidden shadow-inner"
+        ></div>
+    </section>
+
+    <!-- 3. Card grid แสดงรายการ (Listings Grid) -->
+    <section>
+        <div class="mb-4 flex items-center justify-between">
+            <div>
+                <h2 class="text-lg font-bold text-slate-900">
+                    รายละเอียดห้องเช่ารายประกาศ (7 รายการ)
+                </h2>
+                <p class="text-xs text-slate-500">
+                    ข้อมูลจำเพาะเชิงกายภาพ ค่าเช่า และแผนที่ย่อเฉพาะแต่ละแห่ง
+                </p>
+            </div>
+            <span class="text-xs text-slate-500">
+                เรียงตามรหัสประกาศ
+            </span>
+        </div>
+
+        {{ data|json_script:"realestate-data" }}
+
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+            {% for listing in data %}
+                <article class="flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm hover:shadow-md transition duration-200">
+                    <!-- Top Card Header -->
+                    <div class="p-5 pb-3">
+                        <div class="flex items-center justify-between gap-2 mb-2">
+                            <span class="inline-flex items-center px-2.5 py-1 rounded-md text-xs font-mono font-bold bg-slate-900 text-white shadow-sm">
+                                {{ listing.id|default:"N/A" }}
+                            </span>
+                            {% if listing.available_from %}
+                                <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-700 border border-amber-200">
+                                    ว่าง: {{ listing.available_from }}
+                                </span>
+                            {% endif %}
+                        </div>
+
+                        <h3 class="text-base font-bold text-slate-900 line-clamp-1" title="{{ listing.title }}">
+                            {{ listing.title|default:"ประกาศห้องเช่า" }}
+                        </h3>
+
+                        <!-- ค่าเช่า -->
+                        <div class="mt-2 flex items-baseline">
+                            <span class="text-2xl font-black text-emerald-700 tracking-tight">
+                                {{ listing.rent|default:"ไม่ระบุราคา" }}
+                            </span>
+                        </div>
+                    </div>
+
+                    <!-- 4. รายละเอียดครบ 10 fields (Spec Grid) -->
+                    <div class="px-5 py-3 border-t border-slate-100 flex-1">
+                        <div class="grid grid-cols-2 gap-2.5 text-xs bg-slate-50 p-3 rounded-xl border border-slate-100">
+                            <div>
+                                <span class="text-slate-500 block">พื้นที่ใช้สอย</span>
+                                <span class="font-semibold text-slate-800">{{ listing.area|default:"-" }}</span>
+                            </div>
+                            <div>
+                                <span class="text-slate-500 block">จำนวนชั้น</span>
+                                <span class="font-semibold text-slate-800">{{ listing.floor|default:"-" }}</span>
+                            </div>
+                            <div>
+                                <span class="text-slate-500 block">หน้ากว้าง</span>
+                                <span class="font-semibold text-slate-800">{{ listing.width|default:"-" }}</span>
+                            </div>
+                            <div>
+                                <span class="text-slate-500 block">ที่จอดรถ</span>
+                                <span class="font-semibold text-slate-800">{{ listing.parking|default:"-" }}</span>
+                            </div>
+                        </div>
+
+                        <!-- ที่ตั้ง & พิกัด -->
+                        <div class="mt-3 space-y-1.5 text-xs">
+                            <div class="flex items-start text-slate-600">
+                                <svg class="w-4 h-4 mr-1.5 text-slate-400 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z" />
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z" />
+                                </svg>
+                                <span class="line-clamp-2" title="{{ listing.address }}">
+                                    {{ listing.address|default:"ไม่ระบุที่อยู่" }}
+                                </span>
+                            </div>
+                            <div class="flex items-center text-slate-500 font-mono text-[11px]">
+                                <span class="mr-1">พิกัด:</span>
+                                {% if listing.latitude and listing.longitude %}
+                                    <span>{{ listing.latitude }}, {{ listing.longitude }}</span>
+                                {% else %}
+                                    <span class="text-rose-500">ไม่พบพิกัด</span>
+                                {% endif %}
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 5. แผนที่ย่อแยกในแต่ละ card (Mini-map) -->
+                    <div class="border-t border-slate-100 bg-slate-50">
+                        {% if listing.latitude and listing.longitude %}
+                            <div
+                                id="map-{{ listing.id }}"
+                                data-lat="{{ listing.latitude }}"
+                                data-lon="{{ listing.longitude }}"
+                                data-title="{{ listing.title }}"
+                                data-id="{{ listing.id }}"
+                                data-rent="{{ listing.rent }}"
+                                class="listing-map w-full h-[190px]"
+                            ></div>
+                            <div class="px-4 py-2 bg-white flex items-center justify-between border-t border-slate-100 text-xs">
+                                <span class="text-slate-500 text-[11px]">แผนที่ตำแหน่งเฉพาะ</span>
+                                <a
+                                    href="https://www.google.com/maps?q={{ listing.latitude }},{{ listing.longitude }}"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    class="inline-flex items-center text-blue-600 hover:text-blue-800 font-medium transition"
+                                >
+                                    เปิด Google Maps
+                                    <svg class="w-3.5 h-3.5 ml-1" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+                                    </svg>
+                                </a>
+                            </div>
+                        {% else %}
+                            <div class="flex h-[190px] flex-col items-center justify-center bg-slate-100 text-rose-600 text-xs p-4 text-center">
+                                <svg class="w-8 h-8 mb-1 text-rose-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+                                </svg>
+                                <span>ไม่พบข้อมูลพิกัดละติจูด/ลองจิจูด</span>
+                            </div>
+                        {% endif %}
+                    </div>
+                </article>
+            {% empty %}
+                <div class="col-span-full rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center">
+                    <p class="text-slate-600">ไม่พบข้อมูลประกาศห้องเช่า</p>
+                </div>
+            {% endfor %}
+        </div>
+    </section>
+</div>
+
+<!-- Leaflet JS -->
+<script
+    src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+    crossorigin=""
+></script>
+
+<script>
+    document.addEventListener("DOMContentLoaded", function () {
+        const tileUrl =
+            "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}";
+
+        const tileOptions = {
+            maxZoom: 19,
+            attribution:
+                "Tiles &copy; Esri &mdash; Source: Esri, HERE, Garmin, FAO, NOAA",
+        };
+
+        const dataElement = document.getElementById("realestate-data");
+        if (!dataElement) return;
+
+        let listings = [];
+        try {
+            listings = JSON.parse(dataElement.textContent);
+        } catch (e) {
+            console.error("Failed to parse listings JSON", e);
+        }
+
+        // 1. Initialise Overview Map
+        const overviewContainer = document.getElementById("realestate-map");
+        if (overviewContainer && listings.length > 0) {
+            const overviewMap = L.map("realestate-map", {
+                scrollWheelZoom: true,
+            }).setView([15.193104, 104.867352], 13);
+
+            L.tileLayer(tileUrl, tileOptions).addTo(overviewMap);
+
+            const markers = [];
+
+            listings.forEach((listing) => {
+                const lat = parseFloat(listing.latitude);
+                const lon = parseFloat(listing.longitude);
+
+                if (isNaN(lat) || isNaN(lon)) return;
+
+                const popupHtml = `
+                    <div class="p-1 font-sans text-xs">
+                        <div class="font-mono font-bold text-slate-800 text-sm mb-1">${listing.id || "ห้องเช่า"}</div>
+                        <div class="font-semibold text-emerald-700 mb-1">${listing.rent || "-"}</div>
+                        <div class="text-slate-600 mb-0.5">พื้นที่: ${listing.area || "-"} · ${listing.floor || "-"}</div>
+                        <div class="text-slate-500 text-[11px]">${listing.address || ""}</div>
+                    </div>
+                `;
+
+                const marker = L.marker([lat, lon])
+                    .addTo(overviewMap)
+                    .bindPopup(popupHtml);
+
+                markers.push(marker);
+            });
+
+            if (markers.length > 0) {
+                overviewMap.fitBounds(
+                    L.featureGroup(markers).getBounds().pad(0.12)
+                );
+            }
+
+            setTimeout(() => overviewMap.invalidateSize(), 200);
+        }
+
+        // 2. Initialise Mini-maps for each card
+        const miniMapElements = document.querySelectorAll(".listing-map");
+        miniMapElements.forEach((el) => {
+            const lat = parseFloat(el.dataset.lat);
+            const lon = parseFloat(el.dataset.lon);
+            const id = el.dataset.id || "";
+            const rent = el.dataset.rent || "";
+
+            if (isNaN(lat) || isNaN(lon)) return;
+
+            const miniMap = L.map(el.id, {
+                scrollWheelZoom: false, // ป้องกันการดัก scroll หน้าจอ
+                zoomControl: false,
+            }).setView([lat, lon], 15);
+
+            L.tileLayer(tileUrl, tileOptions).addTo(miniMap);
+
+            L.marker([lat, lon])
+                .addTo(miniMap)
+                .bindPopup(`<strong>${id}</strong><br/>${rent}`);
+
+            setTimeout(() => miniMap.invalidateSize(), 250);
+        });
+    });
+</script>
 {% endblock %}
