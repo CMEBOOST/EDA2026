@@ -1,12 +1,17 @@
-from django.http import response
-import httpx
+from core.http_client import http_client
 from core.settings import settings
 from core.schemas import LaborApiResponse
+from django.core.cache import cache
 
 
-#ทดสอบดึง api
+def get_labor_companies(offset: int = 0, limit: int = 20) -> tuple[LaborApiResponse, str]:
+    # ผูก cache key กับ offset และ limit
+    cache_key = f"labor:companies:offset_{offset}:limit_{limit}:v1"
+    cached_data = cache.get(cache_key)
 
-def get_labor_companies(offset: int = 0, limit: int = 20) -> LaborApiResponse:
+    if cached_data is not None:
+        return cached_data, "cache"
+    
     base_url = settings.service_labor.rstrip("/")
     url = f"{base_url}/api/companies"
     params = {
@@ -14,24 +19,12 @@ def get_labor_companies(offset: int = 0, limit: int = 20) -> LaborApiResponse:
         "offset": offset,
         "limit": limit,
     }
-    response = httpx.get(
-        url,
-        auth=(settings.X_API_Key, settings.client_secret),
-        params=params,
-        timeout=settings.api_timeout,
-    )
-    response.raise_for_status()
-    # นำ JSON dict ไป Validate ผ่าน Pydantic Schema
-    raw_data = response.json()
-    validated_data = LaborApiResponse.model_validate(raw_data)
     
-    return validated_data
-
-
-#ทดสอบ
-# if __name__ == "__main__":
-#     data = get_labor_companies(limit=2)
-#     print(f"Total companies: {data.total}")
-#     for company in data.companies:
-#         print(f"- {company.company_name_th} (พิกัด: {company.location.lat}, {company.location.lon})")
-#         print(f"  มีข้อมูลตัวอย่างลูกจ้าง: {len(company.workers)} คน")
+    auth = (settings.X_API_Key, settings.client_secret)
+    # เรียกผ่าน shared client
+    response = http_client.get(url, params=params, auth=auth)
+    
+    # Validate รอบเดียว
+    validated_data = LaborApiResponse.model_validate(response.json())
+    cache.set(cache_key, validated_data, timeout=60 * 10)
+    return validated_data, "api"

@@ -3,10 +3,12 @@ from . import services
 
 # Create your views here.
 #--config--
+listings, data_from = services.getData()
 
 def realestate(request):
     context = {
         "challenge": services.getChallenge(),
-        "data": services.getData(),
+        "data": listings,
+        "data_from": data_from,     # ส่งแหล่งที่มา ("api", "cache", "database")
     }
     return render(request, "realestate/realestate.html", context)
