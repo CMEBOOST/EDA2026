@@ -22,6 +22,7 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     #ให้เป็น root เว็ปเด้อตัวนี้เป็นโจทย์ห้ามแก้
     path('', include("apps.realestate.urls")),
+    path('labor/', include("apps.labor.urls")),
 ]
 
 if settings.DEBUG:

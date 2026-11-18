@@ -39,9 +39,10 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
-    "apps.realestate",
     "tailwind",
     "theme",
+    "apps.realestate",
+    "apps.labor",
 ]
 
 TAILWIND_APP_NAME = "theme"
