@@ -2,5 +2,5 @@ from django.urls import path
 from . import views
 
 urlpatterns = [
-    path('', views.labor, name="labor"),
+    path('', views.get_labor_companies, name="labor"),
 ]

@@ -7,6 +7,7 @@ class Settings(BaseSettings):
     secret_key: str
     api_timeout: float = 10.0  # มีค่า default เผื่อไว้
     X_API_Key: str
+    client_secret: str
     allowed_hosts: list
     
     #แต่ละ Service
