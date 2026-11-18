@@ -6,7 +6,7 @@ from core.settings import settings
 
 # Create your views here.
 #--config--
-service = settings.service_1
+service = settings.service_realestate
 x_api_key= settings.X_API_Key
 api_timeout = settings.api_timeout
 

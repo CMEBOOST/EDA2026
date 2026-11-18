@@ -90,6 +90,7 @@ group4/
 - **Tailwind CSS**: จัดรูปแบบหน้าแสดงผล ตาราง การ์ด กราฟ และสถานะการดึงข้อมูล
 - **uv**: สร้างและจัดการ Python environment, ติดตั้ง package และ lock dependencies
 - **httpx**: เรียก API ภายนอกแบบ sync/async พร้อม timeout, headers และการจัดการ response
+- **BeautifulSoup**: scrape และแยกข้อมูลจาก HTML ของ service ที่คืนค่าเป็นหน้าเว็บ
 - **Shared HTTP client**: ให้ทุก app เรียก `httpx` ผ่าน `core/http_client.py` จุดเดียวกัน เพื่อควบคุม timeout, error handling, logging และ retry ให้เป็นมาตรฐานเดียวกัน
 - **Pydantic**: ตรวจ schema, type, ช่วงค่าพิกัด และ normalize ข้อมูลหลัง parse ก่อนส่งเข้า `integration`
 - **Environment variables**: เก็บ API key, username, password, client ID และ client secret
@@ -157,24 +158,24 @@ app/
 ### Phase 1: สำรวจโจทย์และ API
 
 - [ ] บันทึก endpoint ของแต่ละ service จากคู่มือ
-- [ ] ตรวจ authentication ของแต่ละ service
+- [x] ตรวจ authentication ของแต่ละ service
 - [ ] ตรวจรูปแบบ response และ pagination
 - [ ] ตรวจ schema, field ที่ใช้เชื่อมข้อมูล และช่วงเวลาของข้อมูล
-- [ ] กำหนดตัวแปร environment สำหรับ URL และ credential
+- [x] กำหนดตัวแปร environment สำหรับ URL และ credential
 - [ ] ห้ามฝัง API key, password หรือ token ใน source code และ HTML
 
 ### Phase 2: เตรียม Django project
 
-- [ ] สร้าง Python environment และ project ด้วย `uv`
-- [ ] เพิ่ม Django, `httpx`, `pydantic` และ `pydantic-settings` ผ่าน `uv`
-- [ ] สร้างและตรวจสอบ `uv.lock`
+- [x] สร้าง Python environment และ project ด้วย `uv`
+- [x] เพิ่ม Django, `httpx`, `pydantic` และ `pydantic-settings` ผ่าน `uv`
+- [x] สร้างและตรวจสอบ `uv.lock`
 - [ ] สร้าง `core/http_client.py` และ exception กลาง
 - [ ] สร้าง `core/schemas/` สำหรับ normalized data
-- [ ] ตั้งค่า `settings.py`, environment variables และ template
-- [ ] ตั้งค่า URL หลัก
-- [ ] สร้าง base layout สำหรับหน้า HTML
+- [x] ตั้งค่า `settings.py`, environment variables และ template
+- [x] ตั้งค่า URL หลัก
+- [x] สร้าง base layout สำหรับหน้า HTML
 - [ ] เพิ่ม dependency สำหรับ HTML, JSON, XML และ Excel ตามที่จำเป็น
-- [ ] ตั้งค่า Tailwind CSS และคำสั่ง build สำหรับ static assets
+- [x] ตั้งค่า Tailwind CSS และคำสั่ง build สำหรับ static assets
 
 ### Phase 3: สร้าง app ดึงข้อมูลแยกตาม service
 
@@ -215,7 +216,7 @@ response = client.get(
 
 #### Service ที่เกี่ยวข้องโดยตรงกับคำตอบ
 
-- [ ] `realestate`: เรียก HTML, scrape หลายหน้า และดึงประกาศทั้ง 7 รายการ
+- [ ] `realestate`: เรียก HTML และใช้ `BeautifulSoup` แยก DOM, scrape หลายหน้า และดึงประกาศทั้ง 7 รายการ
 - [ ] `labor`: เรียก JSON, flatten `workers`, กรองเงินเดือน และใช้ `sample_weight`
 - [ ] `villages`: ดาวน์โหลด Excel, อ่าน sheet ปี 2568 และ fallback ปี 2567
 - [ ] `registry`: ตรวจว่าจำเป็นสำหรับรหัสพื้นที่หรือการเชื่อมตำแหน่งหรือไม่
