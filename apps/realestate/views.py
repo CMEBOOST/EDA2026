@@ -3,9 +3,9 @@ from . import services
 
 # Create your views here.
 #--config--
-listings, data_from = services.getData()
 
 def realestate(request):
+    listings, data_from = services.getData()
     context = {
         "challenge": services.getChallenge(),
         "data": listings,
