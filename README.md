@@ -28,7 +28,7 @@ $$\text{ลูกค้าเป้าหมาย (คน)} = \text{แรง�
 | :--- | :--- | :---: | :--- |
 | **`realestate`** | ดึงข้อมูลห้องเช่า 7 แห่ง, สเปก, พิกัด | ✅ เสร็จแล้ว | Scrape HTML + Caching + Overview Map + DB Fallback |
 | **`labor`** | ข้อมูลนายจ้าง, ลูกจ้างตัวอย่าง, พิกัดบริษัท | ✅ เสร็จแล้ว | Offset API + Pydantic Schemas + Residence Heatmap |
-| **`villages`** | ข้อมูล จปฐ. รายได้และประชากรหมู่บ้าน | ⏳ รอดำเนินการ | อ่านไฟล์ Excel จปฐ. (ใช้ปี 68 สำรอง 67) |
+| **`villages`** | ข้อมูล จปฐ. รายได้และประชากรหมู่บ้าน | ✅ เสร็จแล้ว | อ่าน `.xlsx` ใน Memory (`openpyxl`) + Fallback ปี 68→67 + รายงาน Data Quality + Relational DB Fallback + กราฟ EDA & แผนที่ Leaflet |
 | **`integration`** | คำนวณระยะทาง Haversine 2 กม. และจัดอันดับ 7 ห้อง | ⏳ รอดำเนินการ | รวมตัวเลขแรงงาน + จปฐ. เพื่อเลือกห้องที่ดีที่สุด |
 | **`services เสริม`** | `pos`, `weather`, `traffic`, `hospital` ฯลฯ | ⚪ บริบทเสริม | สำหรับแสดงข้อมูลบริบทเพิ่มเติมใน Dashboard |
 
@@ -49,12 +49,13 @@ group4/
 ├─ apps/
 │  ├─ realestate/           # จัดการข้อมูลห้องเช่า 7 แห่ง
 │  ├─ labor/                # จัดการข้อมูลแรงงานและนายจ้าง
-│  ├─ villages/             # จัดการข้อมูลหมู่บ้าน จปฐ.
+│  ├─ villages/             # จัดการข้อมูลหมู่บ้าน จปฐ. (services.py, parsers.py, models.py)
 │  └─ integration/          # คำนวณระยะทางและจัดอันดับห้องเช่า
 ├─ templates/               # Shared HTML Templates (Tailwind CSS)
 │  ├─ base.html             # Layout หลัก (Sidebar + Header)
 │  ├─ realestate/           # หน้าเว็บห้องเช่า
-│  └─ labor/                # หน้าเว็บแรงงาน
+│  ├─ labor/                # หน้าเว็บแรงงาน
+│  └─ villages/             # หน้าเว็บข้อมูลหมู่บ้าน จปฐ. (กราฟ EDA + แผนที่ + ตาราง)
 ├─ theme/                   # Tailwind CSS Theme Application
 ├─ pyproject.toml           # การจัดการ Dependencies ด้วย uv
 ├─ uv.lock
@@ -67,11 +68,11 @@ group4/
 ```text
 External API / Web
   → เรียกผ่าน core/http_client.py (Shared Client)
-  → App Parser (apps/<service>/services.py)
+  → App Service & Parser (apps/<service>/services.py, parsers.py)
   → Validate ผ่าน Pydantic Schema (core/schemas.py)
-  → บันทึกลง Django Cache (django.core.cache)
-  → ส่งต่อไปยัง apps/integration (เพื่อคำนวณ)
-  → แสดงผลบน Django Template (พร้อมระบุ Badge แหล่งข้อมูล)
+  → ซิงค์ลง SQLite (models.py) และบันทึกลง Django Cache (django.core.cache)
+  → ส่งต่อไปยัง apps/integration (เพื่อคำนวณระยะทางและจัดอันดับ)
+  → แสดงผลบน Django Template (พร้อมระบุ Badge แหล่งข้อมูล, เวลาซิงค์ และรายงาน Data Quality)
 ```
 
 ---
@@ -104,7 +105,7 @@ External API / Web
 | :--- | :--- | :--- |
 | `/` | **ประกาศห้องเช่า (Real Estate)** | รายละเอียดโจทย์กลุ่ม 4, สเปกห้องเช่า 7 แห่ง, แผนที่ Leaflet |
 | `/labor/` | **ข้อมูลแรงงาน (Labor)** | สถานประกอบการ 16 แห่ง, Heatmap ที่พักอาศัยคนเงินเดือน $\ge 35k$ |
-| `/villages/` | **ข้อมูลหมู่บ้าน (Villages)** | ข้อมูล จปฐ. ปี 68/67 (กำลังพัฒนา) |
+| `/villages/` | **ข้อมูลหมู่บ้าน (Villages)** | ข้อมูล จปฐ. จ.อุบลราชธานี (ปี 68 สำรอง 67), รายงาน Data Quality, กราฟ EDA 2 ภาพ, แผนที่ Leaflet และตารางจัดเรียง (รองรับ `?refresh=1`) |
 | `/integration/`| **การบูรณาการข้อมูล (Integration)** | คำนวณรัศมี 2 กม. และผลจัดอันดับ (กำลังพัฒนา) |
 | `/admin/` | **Django Admin** | ระบบจัดการฐานข้อมูลหลังบ้าน |
 
@@ -142,9 +143,18 @@ External API / Web
    ```
    *เปิดเบราว์เซอร์ไปที่ `http://127.0.0.1:8000/`*
 
-6. (กรณีแก้ไขไฟล์ CSS/Tailwind) รันคำสั่ง Watcher:
+6. (กรณีแก้ไขไฟล์ CSS/Tailwind) คอมไพล์ CSS หรือรัน Watcher:
    ```powershell
+   # คอมไพล์ครั้งเดียว
+   uv run python manage.py tailwind build
+
+   # หรือเปิดโหมดเฝ้าดูการเปลี่ยนแปลงอัตโนมัติระหว่างพัฒนา
    uv run python manage.py tailwind start
+   ```
+
+7. รันชุดทดสอบระบบ (Unit Tests):
+   ```powershell
+   uv run python manage.py test apps.villages.tests apps.labor.tests apps.realestate.tests
    ```
 
 ---
