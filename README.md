@@ -27,7 +27,7 @@ $$\text{ลูกค้าเป้าหมาย (คน)} = \text{แรง�
 | Service / App | หน้าที่และบทบาทในโจทย์ | สถานะ | หมายเหตุสำคัญ |
 | :--- | :--- | :---: | :--- |
 | **`realestate`** | ดึงข้อมูลห้องเช่า 7 แห่ง, สเปก, พิกัด | ✅ เสร็จแล้ว | Scrape HTML + Caching + Overview Map + DB Fallback |
-| **`labor`** | ข้อมูลนายจ้าง, ลูกจ้างตัวอย่าง, พิกัดบริษัท | ✅ เสร็จแล้ว | Offset API + Pydantic Schemas + Residence Heatmap |
+| **`labor`** | ข้อมูลนายจ้าง, ลูกจ้างตัวอย่าง, พิกัดบริษัท | ✅ เสร็จแล้ว | Auto-pagination + Pydantic Schemas + Relational DB Fallback (`LaborCompany` / `LaborWorker`) + Residence Heatmap |
 | **`villages`** | ข้อมูล จปฐ. รายได้และประชากรหมู่บ้าน | ✅ เสร็จแล้ว | อ่าน `.xlsx` ใน Memory (`openpyxl`) + Fallback ปี 68→67 + รายงาน Data Quality + Relational DB Fallback + กราฟ EDA & แผนที่ Leaflet |
 | **`integration`** | คำนวณระยะทาง Haversine 2 กม. และจัดอันดับ 7 ห้อง | ⏳ รอดำเนินการ | รวมตัวเลขแรงงาน + จปฐ. เพื่อเลือกห้องที่ดีที่สุด |
 | **`services เสริม`** | `pos`, `weather`, `traffic`, `hospital` ฯลฯ | ⚪ บริบทเสริม | สำหรับแสดงข้อมูลบริบทเพิ่มเติมใน Dashboard |
@@ -48,7 +48,7 @@ group4/
 │  └─ settings.py           # Pydantic Settings โหลดคอนฟิกจาก .env
 ├─ apps/
 │  ├─ realestate/           # จัดการข้อมูลห้องเช่า 7 แห่ง
-│  ├─ labor/                # จัดการข้อมูลแรงงานและนายจ้าง
+│  ├─ labor/                # จัดการข้อมูลแรงงานและนายจ้าง (services.py, models.py)
 │  ├─ villages/             # จัดการข้อมูลหมู่บ้าน จปฐ. (services.py, parsers.py, models.py)
 │  └─ integration/          # คำนวณระยะทางและจัดอันดับห้องเช่า
 ├─ templates/               # Shared HTML Templates (Tailwind CSS)

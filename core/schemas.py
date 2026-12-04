@@ -47,6 +47,8 @@ class LaborApiResponse(BaseModel):
     offset: int
     limit: int
     companies: List[Company]
+    synced_at: datetime | None = None
+    upstream_warning: str | None = None
 
 
 # ==========================================
