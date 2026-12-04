@@ -1,0 +1,881 @@
+{% extends "base.html" %}
+
+{% block title %}ข้อมูลหมู่บ้าน จปฐ. (คุณภาพชีวิตของครัวเรือน) - จ.อุบลราชธานี{% endblock %}
+
+{% block content %}
+<!-- Leaflet CSS -->
+<link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+/>
+
+<style>
+    /* ป้องกัน Leaflet ซ้อนทับ Navbar (z-20) และ Sidebar (z-30) ของ Base Template */
+    .leaflet-pane {
+        z-index: 1 !important;
+    }
+    .leaflet-top,
+    .leaflet-bottom {
+        z-index: 2 !important;
+    }
+    .leaflet-container {
+        font-family: inherit;
+    }
+</style>
+
+<div class="space-y-8">
+    <!-- 1. แถบสถานะแหล่งข้อมูล เวลาซิงค์ และปุ่มรีเฟรช -->
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+            {% if data_from == "api" %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
+                <span class="w-2 h-2 mr-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                แหล่งข้อมูล: สดจาก API (Live)
+            </span>
+            {% elif data_from == "cache" %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">
+                <span class="w-2 h-2 mr-1.5 rounded-full bg-blue-500"></span>
+                แหล่งข้อมูล: แคช (Cache)
+            </span>
+            {% elif data_from == "database" %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">
+                <span class="w-2 h-2 mr-1.5 rounded-full bg-amber-500"></span>
+                แหล่งข้อมูล: สำรองจากฐานข้อมูล (Fallback)
+            </span>
+            {% else %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-rose-100 text-rose-800">
+                <span class="w-2 h-2 mr-1.5 rounded-full bg-rose-500"></span>
+                สถานะ: ดึงข้อมูลไม่สำเร็จ (Error)
+            </span>
+            {% endif %}
+
+            {% if report and report.synced_at %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-700">
+                ซิงค์ล่าสุด: {{ report.synced_at|date:"d/m/Y H:i:s" }} UTC
+            </span>
+            {% endif %}
+
+            {% if stats %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-800">
+                พร้อมใช้งาน {{ stats.kept_count }} / {{ stats.total_raw }} หมู่บ้าน
+            </span>
+            {% endif %}
+        </div>
+
+        <a
+            href="{% url 'villages' %}?refresh=1"
+            class="inline-flex items-center rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 transition"
+        >
+            ↻ ดึงข้อมูลใหม่จาก API
+        </a>
+    </div>
+
+    <!-- Header & Breadcrumb -->
+    <div>
+        <nav class="mb-2 flex items-center space-x-2 text-sm text-slate-500">
+            <a href="/" class="hover:text-blue-600">หน้าหลัก</a>
+            <span>/</span>
+            <span class="text-slate-800 font-medium">รายงาน จปฐ. หมู่บ้าน (Villages Service)</span>
+        </nav>
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div>
+                <h1 class="text-2xl lg:text-3xl font-bold text-slate-900 tracking-tight">
+                    ข้อมูลรายได้และคุณภาพชีวิตครัวเรือนรายหมู่บ้าน (จปฐ.)
+                </h1>
+                <p class="mt-1 text-sm text-slate-600">
+                    สำรวจรายได้เฉลี่ยต่อคนต่อปี จำนวนประชากร และคุณภาพข้อมูลรายหมู่บ้านในเขตจังหวัดอุบลราชธานี
+                </p>
+            </div>
+            <div class="flex items-center space-x-2">
+                <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">
+                    <span class="w-2 h-2 mr-1.5 rounded-full bg-blue-500"></span>
+                    จังหวัด: อุบลราชธานี
+                </span>
+            </div>
+        </div>
+    </div>
+
+    <!-- แถบแจ้งเตือนเมื่อเกิด Error ร้ายแรง -->
+    {% if error_message %}
+    <div class="rounded-2xl border border-rose-200 bg-rose-50 p-6 shadow-sm">
+        <div class="flex items-start space-x-3">
+            <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-600 text-white font-bold text-sm">
+                !
+            </div>
+            <div class="space-y-2">
+                <h2 class="text-base font-bold text-rose-900">ไม่สามารถแสดงข้อมูลหมู่บ้านได้ในขณะนี้</h2>
+                <p class="text-sm text-rose-800 leading-relaxed">{{ error_message }}</p>
+                <div class="pt-1">
+                    <a
+                        href="{% url 'villages' %}?refresh=1"
+                        class="inline-flex items-center rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 transition"
+                    >
+                        ลองเชื่อมต่อใหม่อีกครั้ง
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    {% if report and stats %}
+    <!-- แถบแจ้งเตือนเมื่อใช้ข้อมูลสำรอง (Upstream Warning) -->
+    {% if report.upstream_warning %}
+    <div class="rounded-2xl border border-amber-300 bg-amber-50 p-4 shadow-sm">
+        <div class="flex items-start space-x-3">
+            <span class="text-amber-600 font-bold text-base">⚠️</span>
+            <div class="text-xs sm:text-sm text-amber-900 leading-relaxed">
+                <span class="font-bold">แจ้งเตือนแหล่งข้อมูลต้นทาง:</span>
+                {{ report.upstream_warning }}
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- 2. การ์ดบริบทโจทย์กลุ่ม 4 + Quick Stats 4 ช่อง -->
+    <div class="rounded-2xl border border-emerald-100 bg-gradient-to-r from-emerald-50/70 to-teal-50/40 p-5 shadow-sm">
+        <div class="flex items-start space-x-3">
+            <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white font-bold text-sm shadow-sm">
+                🏡
+            </div>
+            <div class="space-y-1 text-sm">
+                <h2 class="font-bold text-slate-900">
+                    บทบาทข้อมูลหมู่บ้าน จปฐ. ในโจทย์กลุ่ม 4 (ร้านสินค้านำเข้าและอาหารพรีเมียม)
+                </h2>
+                <p class="text-xs text-slate-600 leading-relaxed">
+                    เกณฑ์ตัดสินกำหนดให้นำ <strong>จำนวนประชากรของหมู่บ้าน</strong> ที่ตั้งอยู่ในรัศมี <strong>2 กิโลเมตร</strong> รอบห้องเช่า
+                    และมี <strong>รายได้เฉลี่ยต่อคนตั้งแต่ 100,000 บาทต่อปีขึ้นไป</strong> มารวมเป็นกลุ่มลูกค้าเป้าหมาย
+                    โดยใช้ข้อมูล <strong>ปี พ.ศ. 2568 เป็นหลัก</strong> และหากหมู่บ้านใดไม่ได้รายงานในปี 2568 ให้ใช้ข้อมูล <strong>ปี พ.ศ. 2567</strong> แทน
+                </p>
+            </div>
+        </div>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <span class="text-xs font-medium text-slate-500">หมู่บ้านที่ข้อมูลสมบูรณ์</span>
+            <div class="mt-1 flex items-baseline">
+                <span class="text-2xl font-bold text-slate-900">{{ stats.kept_count }}</span>
+                <span class="ml-1 text-xs text-slate-600">/ {{ stats.total_raw }} แห่ง ({{ stats.district_count }} อำเภอ)</span>
+            </div>
+            <p class="mt-1 text-[11px] text-slate-500">ตัดออก {{ stats.dropped_count }} แห่งที่ขาดข้อมูลทั้ง 2 ปี</p>
+        </div>
+
+        <div class="rounded-xl border border-emerald-200 bg-white p-4 shadow-sm">
+            <span class="text-xs font-medium text-emerald-700">หมู่บ้านเป้าหมาย (≥ 100,000 บ./ปี)</span>
+            <div class="mt-1 flex items-baseline">
+                <span class="text-2xl font-bold text-emerald-700">{{ stats.target_villages_count }}</span>
+                <span class="ml-1 text-xs text-slate-600">แห่ง · ประชากรรวม <strong>{{ stats.target_population }}</strong> คน</span>
+            </div>
+            <p class="mt-1 text-[11px] text-slate-500">สูงสุด ฿{{ stats.max_income|floatformat:0 }} / ต่ำสุด ฿{{ stats.min_income|floatformat:0 }}</p>
+        </div>
+
+        <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <span class="text-xs font-medium text-slate-500">ประชากรรวมในชุดข้อมูล</span>
+            <div class="mt-1 flex items-baseline">
+                <span class="text-2xl font-bold text-blue-700">{{ stats.total_population }}</span>
+                <span class="ml-1 text-xs text-slate-600">คน ({{ stats.total_households }} ครัวเรือน)</span>
+            </div>
+            <p class="mt-1 text-[11px] text-slate-500">ครัวเรือนรายได้ต่ำกว่าเกณฑ์รวม {{ stats.total_low_income_households }} ครัวเรือน</p>
+        </div>
+
+        <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <span class="text-xs font-medium text-slate-500">สัดส่วนปีข้อมูลที่เลือกใช้</span>
+            <div class="mt-1 flex items-baseline gap-2">
+                <span class="text-xl font-bold text-slate-900">ปี 68: {{ stats.year_2568_count }}</span>
+                <span class="text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                    สำรองปี 67: {{ stats.fallback_2567_count }}
+                </span>
+            </div>
+            <p class="mt-1 text-[11px] text-slate-500">ดึงจากไฟล์ <code class="font-mono">/jpt/report.xlsx</code> (2 Sheets)</p>
+        </div>
+    </div>
+
+    <!-- 3. แผงสรุปปัญหาคุณภาพข้อมูลและการจัดการ (Data Quality Report) -->
+    <section class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 pb-3">
+            <div>
+                <h2 class="text-lg font-bold text-slate-900">
+                    รายงานการตรวจสอบคุณภาพข้อมูลและการจัดการค่าว่าง (Data Quality Report)
+                </h2>
+                <p class="text-xs text-slate-500">
+                    สรุปแถวที่พบค่าว่างในคอลัมน์ <code class="font-mono text-slate-700">รายได้เฉลี่ยต่อคนต่อปี (บาท)</code> และ <code class="font-mono text-slate-700">ครัวเรือนรายได้ต่ำกว่าเกณฑ์</code> พร้อมวิธีจัดการตามเกณฑ์โจทย์
+                </p>
+            </div>
+            <span class="inline-flex items-center px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-100 text-slate-700 self-start sm:self-auto">
+                ตรวจสอบจากต้นทาง {{ stats.total_raw }} หมู่บ้าน
+            </span>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <!-- กล่อง Fallback ปี 2567 -->
+            <div class="rounded-xl border border-amber-200 bg-amber-50/50 p-4 space-y-2.5">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-bold text-amber-900">
+                        🔄 สลับใช้ข้อมูลสำรองปี 2567 (Fallback)
+                    </span>
+                    <span class="px-2 py-0.5 rounded-full text-xs font-bold bg-amber-200/80 text-amber-900">
+                        {{ stats.fallback_2567_count }} หมู่บ้าน
+                    </span>
+                </div>
+                {% if report.data_quality.fallback_2567_villages %}
+                <ul class="space-y-2 text-xs text-slate-700">
+                    {% for item in report.data_quality.fallback_2567_villages %}
+                    <li class="rounded-lg bg-white p-2.5 border border-amber-200/80 shadow-xs">
+                        <div class="font-semibold text-slate-900">
+                            <span class="font-mono text-amber-800 mr-1">[{{ item.village_code }}]</span>
+                            {{ item.name }}
+                        </div>
+                        <div class="text-slate-600 mt-0.5">{{ item.reason }}</div>
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% else %}
+                <p class="text-xs text-slate-500">ไม่มีหมู่บ้านที่ต้องสลับใช้ข้อมูลปี 2567</p>
+                {% endif %}
+            </div>
+
+            <!-- กล่อง Dropped Villages -->
+            <div class="rounded-xl border border-rose-200 bg-rose-50/40 p-4 space-y-2.5">
+                <div class="flex items-center justify-between">
+                    <span class="text-xs font-bold text-rose-900">
+                        🗑️ ตัดออกจากการคำนวณ (ไม่มีข้อมูลทั้ง 2 ปี)
+                    </span>
+                    <span class="px-2 py-0.5 rounded-full text-xs font-bold bg-rose-200/80 text-rose-900">
+                        {{ stats.dropped_count }} หมู่บ้าน
+                    </span>
+                </div>
+                {% if report.data_quality.dropped_villages %}
+                <ul class="space-y-2 text-xs text-slate-700">
+                    {% for item in report.data_quality.dropped_villages %}
+                    <li class="rounded-lg bg-white p-2.5 border border-rose-200/80 shadow-xs">
+                        <div class="font-semibold text-slate-900">
+                            <span class="font-mono text-rose-800 mr-1">[{{ item.village_code }}]</span>
+                            {{ item.name }}
+                        </div>
+                        <div class="text-slate-600 mt-0.5">{{ item.reason }}</div>
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% else %}
+                <p class="text-xs text-slate-500">ไม่มีหมู่บ้านที่ถูกตัดออก</p>
+                {% endif %}
+            </div>
+        </div>
+    </section>
+
+    <!-- 4. โซนกราฟสำรวจข้อมูล EDA 2 กราฟคู่กัน (Chart.js) -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <!-- กราฟที่ 1: Top 10 หมู่บ้านรายได้เฉลี่ยสูงสุด vs เส้นเกณฑ์ 100,000 บาท -->
+        <div class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
+            <div>
+                <h2 class="text-base font-bold text-slate-900">
+                    📊 Top 10 หมู่บ้านที่มีรายได้เฉลี่ยต่อคนต่อปีสูงสุด
+                </h2>
+                <p class="text-xs text-slate-500">
+                    เปรียบเทียบกับเส้นเกณฑ์เป้าหมาย <strong class="text-emerald-700">100,000 บาท/คน/ปี</strong> (แท่งสีเขียวมรกต = ผ่านเกณฑ์)
+                </p>
+            </div>
+            <div class="relative h-80 w-full">
+                <canvas id="top10-income-chart"></canvas>
+            </div>
+        </div>
+
+        <!-- กราฟที่ 2: จำนวนหมู่บ้านและรายได้เฉลี่ยรายอำเภอ -->
+        <div class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
+            <div>
+                <h2 class="text-base font-bold text-slate-900">
+                    🏘️ การกระจายจำนวนหมู่บ้านและรายได้เฉลี่ยรายอำเภอ
+                </h2>
+                <p class="text-xs text-slate-500">
+                    เปรียบเทียบจำนวนหมู่บ้านที่สำรวจ (แท่งสีน้ำเงิน) ควบคู่กับรายได้เฉลี่ยต่อคนต่อปีในแต่ละอำเภอ (เส้นสีอำพัน)
+                </p>
+            </div>
+            <div class="relative h-80 w-full">
+                <canvas id="district-summary-chart"></canvas>
+            </div>
+        </div>
+    </section>
+
+    <!-- 5. แผนที่พิกัดหมู่บ้านแบบโต้ตอบ + แถบตัวกรองร่วม (Leaflet Map & Unified Filters) -->
+    <section id="villages-map-section" class="scroll-mt-20 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 border-b border-slate-100 pb-4">
+            <div>
+                <h2 class="text-lg font-bold text-slate-900">
+                    🗺️ แผนที่ตำแหน่งหมู่บ้านและตัวกรองสำรวจข้อมูล
+                </h2>
+                <p class="text-xs text-slate-500">
+                    ตัวกรองด้านล่างใช้ควบคุมทั้งหมุดบนแผนที่และตารางข้อมูลด้านล่างพร้อมกัน
+                </p>
+            </div>
+            <div class="text-xs bg-slate-100 text-slate-700 px-3 py-1.5 rounded-lg font-medium self-start md:self-auto">
+                กำลังแสดง: <span id="stat-visible-count" class="font-bold text-blue-700">{{ stats.kept_count }}</span> หมู่บ้าน |
+                ประชากรรวม <span id="stat-visible-pop" class="font-bold text-slate-900">{{ stats.total_population }}</span> คน
+                (เป้าหมาย ≥100k: <span id="stat-visible-target" class="font-bold text-emerald-700">{{ stats.target_villages_count }}</span> แห่ง)
+            </div>
+        </div>
+
+        <!-- แถบตัวกรอง 4 ช่อง -->
+        <div class="rounded-xl bg-slate-50 border border-slate-200 p-4">
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+                <div class="space-y-1">
+                    <label for="filter-income" class="font-bold text-slate-700 block">1. เกณฑ์รายได้เฉลี่ย</label>
+                    <select id="filter-income" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-blue-500 focus:ring-blue-500">
+                        <option value="ALL">ทุกหมู่บ้าน (ทั้งหมด)</option>
+                        <option value="TARGET_ONLY">🎯 เฉพาะเข้าเกณฑ์ (≥ 100,000 บ.)</option>
+                        <option value="BELOW_TARGET">ทั่วไป (&lt; 100,000 บ.)</option>
+                    </select>
+                </div>
+
+                <div class="space-y-1">
+                    <label for="filter-district" class="font-bold text-slate-700 block">2. อำเภอ</label>
+                    <select id="filter-district" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-blue-500 focus:ring-blue-500">
+                        <option value="ALL">ทุกอำเภอ ({{ stats.district_count }} อำเภอ)</option>
+                        {% for dist in districts %}
+                        <option value="{{ dist }}">{{ dist }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="space-y-1">
+                    <label for="filter-year" class="font-bold text-slate-700 block">3. ปีข้อมูลที่ใช้</label>
+                    <select id="filter-year" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-blue-500 focus:ring-blue-500">
+                        <option value="ALL">ทุกปี (2568 และ 2567)</option>
+                        <option value="2568">เฉพาะปี 2568 ({{ stats.year_2568_count }})</option>
+                        <option value="2567">เฉพาะสำรองปี 2567 ({{ stats.fallback_2567_count }})</option>
+                    </select>
+                </div>
+
+                <div class="space-y-1">
+                    <label for="filter-search" class="font-bold text-slate-700 block">4. ค้นหาชื่อ / ตำบล / รหัส</label>
+                    <input
+                        type="text"
+                        id="filter-search"
+                        placeholder="เช่น โพธิ์ไทร, วาริน, 3415..."
+                        class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-blue-500 focus:ring-blue-500"
+                    />
+                </div>
+
+                <div class="flex items-end">
+                    <button
+                        type="button"
+                        id="btn-reset-filters"
+                        class="w-full inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-100 transition"
+                    >
+                        ↺ รีเซ็ตตัวกรอง
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- แผนที่ Leaflet -->
+        <div
+            id="villages-map"
+            class="w-full h-96 lg:h-[480px] rounded-xl border border-slate-200 overflow-hidden shadow-inner"
+        ></div>
+
+        <!-- คำอธิบายสัญลักษณ์หมุด -->
+        <div class="flex flex-wrap items-center gap-5 text-xs text-slate-600 pt-2 border-t border-slate-100">
+            <span class="font-semibold text-slate-800">สัญลักษณ์หมุดหมู่บ้าน:</span>
+            <div class="flex items-center space-x-1.5">
+                <span class="inline-block w-3.5 h-3.5 rounded-full bg-emerald-500 border-2 border-white ring-2 ring-emerald-500"></span>
+                <span class="font-semibold text-emerald-800">หมู่บ้านเป้าหมาย (รายได้ ≥ 100,000 บ./ปี)</span>
+            </div>
+            <div class="flex items-center space-x-1.5">
+                <span class="inline-block w-3 h-3 rounded-full bg-amber-500 border border-white ring-1 ring-amber-400"></span>
+                <span>หมู่บ้านทั่วไปที่ใช้ข้อมูลสำรองปี 2567</span>
+            </div>
+            <div class="flex items-center space-x-1.5">
+                <span class="inline-block w-3 h-3 rounded-full bg-blue-600 border border-white"></span>
+                <span>หมู่บ้านทั่วไป (ปี 2568)</span>
+            </div>
+        </div>
+    </section>
+
+    <!-- 6. ตารางสำรวจข้อมูลรายหมู่บ้าน (Sortable & Interactive Table) -->
+    <section class="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+        <div class="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+                <h2 class="text-lg font-bold text-slate-900">
+                    ตารางข้อมูลรายงาน จปฐ. รายหมู่บ้าน
+                </h2>
+                <p class="text-xs text-slate-500">
+                    คลิกที่หัวตารางที่มีลูกศร ↕ เพื่อเรียงลำดับข้อมูล หรือกดปุ่ม "ดูบนแผนที่" เพื่อซูมไปยังตำแหน่งหมู่บ้าน
+                </p>
+            </div>
+            <span class="text-xs font-medium text-slate-500">
+                แสดงผล <span id="table-count-label" class="font-bold text-slate-800">{{ stats.kept_count }}</span> รายการ
+            </span>
+        </div>
+
+        <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs border-collapse">
+                <thead>
+                    <tr class="border-b border-slate-200 bg-slate-50 text-slate-700 font-semibold">
+                        <th class="p-3 cursor-pointer hover:bg-slate-100 select-none" data-sort="village_code">
+                            รหัสหมู่บ้าน <span data-sort-icon class="text-slate-400">↕</span>
+                        </th>
+                        <th class="p-3">ชื่อหมู่บ้าน / หมู่ที่</th>
+                        <th class="p-3">ตำบล / อำเภอ</th>
+                        <th class="p-3 text-right cursor-pointer hover:bg-slate-100 select-none" data-sort="households">
+                            ครัวเรือน <span data-sort-icon class="text-slate-400">↕</span>
+                        </th>
+                        <th class="p-3 text-right cursor-pointer hover:bg-slate-100 select-none" data-sort="population">
+                            ประชากร (คน) <span data-sort-icon class="text-slate-400">↕</span>
+                        </th>
+                        <th class="p-3 text-right cursor-pointer hover:bg-slate-100 select-none" data-sort="avg_income_per_person">
+                            รายได้เฉลี่ย/คน/ปี (บาท) <span data-sort-icon class="text-blue-600">↓</span>
+                        </th>
+                        <th class="p-3 text-right cursor-pointer hover:bg-slate-100 select-none" data-sort="low_income_households">
+                            ครัวเรือนต่ำกว่าเกณฑ์ <span data-sort-icon class="text-slate-400">↕</span>
+                        </th>
+                        <th class="p-3 text-center">ปีข้อมูล</th>
+                        <th class="p-3 text-center">วันที่รายงาน</th>
+                        <th class="p-3 text-center">แผนที่</th>
+                    </tr>
+                </thead>
+                <tbody id="villages-table-body" class="divide-y divide-slate-100">
+                    <!-- เติมแถวด้วย JS เพื่อให้รองรับทั้งการกรองและจัดเรียงแบบทันที -->
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <!-- ส่งข้อมูลปลอดภัยผ่าน json_script -->
+    {{ villages_payload|json_script:"villages-data" }}
+    {{ charts_payload|json_script:"villages-charts-data" }}
+    {% endif %}
+</div>
+
+{% if report and stats %}
+<!-- Leaflet JS & Chart.js -->
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" crossorigin="anonymous"></script>
+
+<script>
+    document.addEventListener("DOMContentLoaded", function () {
+        const villagesScript = document.getElementById("villages-data");
+        const chartsScript = document.getElementById("villages-charts-data");
+        if (!villagesScript || !chartsScript) return;
+
+        let villagesData = [];
+        let chartsData = {};
+        try {
+            villagesData = JSON.parse(villagesScript.textContent) || [];
+            chartsData = JSON.parse(chartsScript.textContent) || {};
+        } catch (err) {
+            console.error("Failed to parse villages JSON payload:", err);
+            return;
+        }
+
+        function escapeHtml(value) {
+            return String(value ?? "")
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;")
+                .replace(/'/g, "&#39;");
+        }
+
+        // ==========================================
+        // 1. วาดกราฟสำรวจข้อมูล EDA (Chart.js)
+        // ==========================================
+        if (typeof Chart !== "undefined") {
+            const top10Ctx = document.getElementById("top10-income-chart");
+            if (top10Ctx && chartsData.top10 && Array.isArray(chartsData.top10.labels)) {
+                const thresholdLinePlugin = {
+                    id: "thresholdLine100k",
+                    afterDraw(chart) {
+                        const xScale = chart.scales.x;
+                        const yScale = chart.scales.y;
+                        if (!xScale || !yScale) return;
+                        const xPos = xScale.getPixelForValue(100000);
+                        if (xPos < xScale.left || xPos > xScale.right) return;
+                        const ctx = chart.ctx;
+                        ctx.save();
+                        ctx.beginPath();
+                        ctx.setLineDash([6, 4]);
+                        ctx.strokeStyle = "#059669";
+                        ctx.lineWidth = 2;
+                        ctx.moveTo(xPos, yScale.top);
+                        ctx.lineTo(xPos, yScale.bottom);
+                        ctx.stroke();
+                        ctx.fillStyle = "#065f46";
+                        ctx.font = "bold 11px sans-serif";
+                        ctx.fillText("เกณฑ์ 100k", Math.min(xPos + 6, xScale.right - 65), yScale.top + 14);
+                        ctx.restore();
+                    }
+                };
+
+                new Chart(top10Ctx, {
+                    type: "bar",
+                    data: {
+                        labels: chartsData.top10.labels,
+                        datasets: [{
+                            label: "รายได้เฉลี่ยต่อคนต่อปี (บาท)",
+                            data: chartsData.top10.incomes,
+                            backgroundColor: chartsData.top10.is_target.map(t => t ? "#10b981" : "#3b82f6"),
+                            borderRadius: 6,
+                        }]
+                    },
+                    options: {
+                        indexAxis: "y",
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: {
+                            legend: { display: false },
+                            tooltip: {
+                                callbacks: {
+                                    label: function (ctx) {
+                                        const pop = chartsData.top10.populations[ctx.dataIndex] || 0;
+                                        return ` รายได้ ฿${Number(ctx.raw).toLocaleString()} / ปี (ประชากร ${Number(pop).toLocaleString()} คน)`;
+                                    }
+                                }
+                            }
+                        },
+                        scales: {
+                            x: {
+                                beginAtZero: true,
+                                suggestedMax: 140000,
+                                ticks: {
+                                    callback: v => "฿" + Number(v).toLocaleString()
+                                }
+                            }
+                        }
+                    },
+                    plugins: [thresholdLinePlugin]
+                });
+            }
+
+            const distCtx = document.getElementById("district-summary-chart");
+            if (distCtx && chartsData.by_district && Array.isArray(chartsData.by_district.labels)) {
+                new Chart(distCtx, {
+                    type: "bar",
+                    data: {
+                        labels: chartsData.by_district.labels,
+                        datasets: [
+                            {
+                                type: "bar",
+                                label: "จำนวนหมู่บ้าน (แห่ง)",
+                                data: chartsData.by_district.village_counts,
+                                backgroundColor: "#60a5fa",
+                                borderRadius: 6,
+                                yAxisID: "yCount",
+                            },
+                            {
+                                type: "line",
+                                label: "รายได้เฉลี่ย (บาท/ปี)",
+                                data: chartsData.by_district.avg_incomes,
+                                borderColor: "#d97706",
+                                backgroundColor: "#f59e0b",
+                                borderWidth: 2.5,
+                                tension: 0.25,
+                                pointRadius: 4,
+                                yAxisID: "yIncome",
+                            }
+                        ]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        scales: {
+                            yCount: {
+                                type: "linear",
+                                position: "left",
+                                beginAtZero: true,
+                                title: { display: true, text: "จำนวนหมู่บ้าน" },
+                                ticks: { precision: 0 }
+                            },
+                            yIncome: {
+                                type: "linear",
+                                position: "right",
+                                beginAtZero: true,
+                                grid: { drawOnChartArea: false },
+                                title: { display: true, text: "รายได้เฉลี่ย (บาท)" },
+                                ticks: {
+                                    callback: v => "฿" + Math.round(v / 1000) + "k"
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+        }
+
+        // ==========================================
+        // 2. แผนที่ Leaflet + ตารางค้นหาและเรียงลำดับ
+        // ==========================================
+        const mapEl = document.getElementById("villages-map");
+        let map = null;
+        let markersLayer = null;
+        const markersByCode = new Map();
+
+        if (mapEl && typeof L !== "undefined") {
+            map = L.map("villages-map", { scrollWheelZoom: true }).setView([15.2287, 104.8564], 10);
+            L.tileLayer(
+                "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+                {
+                    maxZoom: 19,
+                    attribution: "Tiles &copy; Esri &mdash; Source: Esri, HERE, Garmin, FAO, NOAA",
+                }
+            ).addTo(map);
+            markersLayer = L.layerGroup().addTo(map);
+        }
+
+        let currentSortKey = "avg_income_per_person";
+        let currentSortDir = "desc";
+
+        const incomeFilterEl = document.getElementById("filter-income");
+        const districtFilterEl = document.getElementById("filter-district");
+        const yearFilterEl = document.getElementById("filter-year");
+        const searchInputEl = document.getElementById("filter-search");
+        const resetBtnEl = document.getElementById("btn-reset-filters");
+        const tbodyEl = document.getElementById("villages-table-body");
+
+        function getFilteredAndSortedVillages() {
+            const incomeMode = incomeFilterEl ? incomeFilterEl.value : "ALL";
+            const distVal = districtFilterEl ? districtFilterEl.value : "ALL";
+            const yearVal = yearFilterEl ? yearFilterEl.value : "ALL";
+            const q = (searchInputEl ? searchInputEl.value : "").trim().toLowerCase();
+
+            const filtered = villagesData.filter(v => {
+                if (incomeMode === "TARGET_ONLY" && !v.is_target) return false;
+                if (incomeMode === "BELOW_TARGET" && v.is_target) return false;
+                if (distVal !== "ALL" && v.district !== distVal) return false;
+                if (yearVal !== "ALL" && String(v.data_year) !== yearVal) return false;
+                if (q) {
+                    const hay = `${v.village_code} ${v.name} ${v.subdistrict} ${v.district}`.toLowerCase();
+                    if (!hay.includes(q)) return false;
+                }
+                return true;
+            });
+
+            filtered.sort((a, b) => {
+                const va = a[currentSortKey];
+                const vb = b[currentSortKey];
+                let cmp = 0;
+                if (typeof va === "number" && typeof vb === "number") {
+                    cmp = va - vb;
+                } else {
+                    cmp = String(va).localeCompare(String(vb), "th");
+                }
+                return currentSortDir === "asc" ? cmp : -cmp;
+            });
+
+            return filtered;
+        }
+
+        function updateSortIndicators() {
+            document.querySelectorAll("th[data-sort]").forEach(th => {
+                const key = th.getAttribute("data-sort");
+                const iconSpan = th.querySelector("[data-sort-icon]");
+                if (!iconSpan) return;
+                if (key === currentSortKey) {
+                    iconSpan.textContent = currentSortDir === "asc" ? "↑" : "↓";
+                    iconSpan.className = "text-blue-600 font-bold";
+                    th.setAttribute("aria-sort", currentSortDir === "asc" ? "ascending" : "descending");
+                } else {
+                    iconSpan.textContent = "↕";
+                    iconSpan.className = "text-slate-400";
+                    th.setAttribute("aria-sort", "none");
+                }
+            });
+        }
+
+        function renderAll(fitMapBounds = true) {
+            updateSortIndicators();
+            const rows = getFilteredAndSortedVillages();
+
+            let visiblePop = 0;
+            let visibleTarget = 0;
+            rows.forEach(v => {
+                visiblePop += Number(v.population) || 0;
+                if (v.is_target) visibleTarget++;
+            });
+
+            document.getElementById("stat-visible-count").textContent = rows.length.toLocaleString();
+            document.getElementById("stat-visible-pop").textContent = visiblePop.toLocaleString();
+            document.getElementById("stat-visible-target").textContent = visibleTarget.toLocaleString();
+            document.getElementById("table-count-label").textContent = rows.length.toLocaleString();
+
+            // วาดหมุดบนแผนที่
+            if (map && markersLayer) {
+                markersLayer.clearLayers();
+                markersByCode.clear();
+                const boundsPoints = [];
+
+                rows.forEach(v => {
+                    const lat = Number(v.latitude);
+                    const lon = Number(v.longitude);
+                    if (isNaN(lat) || isNaN(lon)) return;
+                    boundsPoints.push([lat, lon]);
+
+                    let fillColor = "#2563eb";
+                    let radius = 6;
+                    if (v.is_target) {
+                        fillColor = "#10b981";
+                        radius = 10;
+                    } else if (Number(v.data_year) === 2567) {
+                        fillColor = "#f59e0b";
+                        radius = 7;
+                    }
+
+                    const popupHtml = `
+                        <div class="p-1 font-sans text-xs space-y-1">
+                            <div class="font-bold text-slate-900 text-sm">
+                                ${escapeHtml(v.name)} (หมู่ ${escapeHtml(v.moo)})
+                            </div>
+                            <div class="text-slate-500">
+                                รหัส <span class="font-mono">${escapeHtml(v.village_code)}</span> · ต.${escapeHtml(v.subdistrict)} อ.${escapeHtml(v.district)}
+                            </div>
+                            <div class="font-bold text-sm ${v.is_target ? "text-emerald-700" : "text-slate-800"}">
+                                รายได้เฉลี่ย: ฿${Number(v.avg_income_per_person).toLocaleString()} / คน / ปี
+                            </div>
+                            <div class="text-slate-700">
+                                ประชากร: <strong>${Number(v.population).toLocaleString()}</strong> คน (${Number(v.households).toLocaleString()} ครัวเรือน)
+                            </div>
+                            <div class="text-slate-600">
+                                ครัวเรือนต่ำกว่าเกณฑ์: <strong>${Number(v.low_income_households).toLocaleString()}</strong> · ปีข้อมูล <strong>${escapeHtml(v.data_year)}</strong>
+                            </div>
+                            <div class="pt-1">
+                                <a href="https://www.google.com/maps?q=${encodeURIComponent(lat + ',' + lon)}" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline font-medium">
+                                    เปิดใน Google Maps ↗
+                                </a>
+                            </div>
+                        </div>
+                    `;
+
+                    const marker = L.circleMarker([lat, lon], {
+                        radius: radius,
+                        fillColor: fillColor,
+                        color: "#ffffff",
+                        weight: 2,
+                        opacity: 1,
+                        fillOpacity: 0.9,
+                    }).bindPopup(popupHtml);
+
+                    marker.addTo(markersLayer);
+                    markersByCode.set(String(v.village_code), marker);
+                });
+
+                if (fitMapBounds && boundsPoints.length > 0) {
+                    map.fitBounds(L.latLngBounds(boundsPoints).pad(0.1), { maxZoom: 13 });
+                }
+            }
+
+            // วาดตาราง
+            if (!tbodyEl) return;
+            if (rows.length === 0) {
+                tbodyEl.innerHTML = `
+                    <tr>
+                        <td colspan="10" class="p-8 text-center text-slate-500 text-sm">
+                            ไม่พบข้อมูลหมู่บ้านที่ตรงกับเงื่อนไขการกรอง
+                        </td>
+                    </tr>
+                `;
+                return;
+            }
+
+            tbodyEl.innerHTML = rows.map(v => {
+                const rowBg = v.is_target ? "bg-emerald-50/50 hover:bg-emerald-50" : "hover:bg-slate-50";
+                const incomeCls = v.is_target ? "text-emerald-700 font-bold" : "text-slate-800 font-semibold";
+                const yearBadge = Number(v.data_year) === 2568
+                    ? `<span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-700">2568</span>`
+                    : `<span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800" title="ใช้ข้อมูลสำรองปี 2567">2567 (สำรอง)</span>`;
+                const targetBadge = v.is_target
+                    ? `<span class="ml-1.5 inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-100 text-emerald-800">≥100k</span>`
+                    : "";
+
+                return `
+                    <tr class="${rowBg} transition">
+                        <td class="p-3 font-mono text-slate-700 font-medium">${escapeHtml(v.village_code)}</td>
+                        <td class="p-3">
+                            <div class="font-semibold text-slate-900">${escapeHtml(v.name)}</div>
+                            <div class="text-[11px] text-slate-500">หมู่ที่ ${escapeHtml(v.moo)}</div>
+                        </td>
+                        <td class="p-3 text-slate-700">
+                            <div>ต.${escapeHtml(v.subdistrict)}</div>
+                            <div class="text-[11px] text-slate-500">อ.${escapeHtml(v.district)}</div>
+                        </td>
+                        <td class="p-3 text-right font-mono text-slate-700">${Number(v.households).toLocaleString()}</td>
+                        <td class="p-3 text-right font-mono font-semibold text-slate-900">${Number(v.population).toLocaleString()}</td>
+                        <td class="p-3 text-right font-mono ${incomeCls}">
+                            ฿${Number(v.avg_income_per_person).toLocaleString()}${targetBadge}
+                        </td>
+                        <td class="p-3 text-right font-mono text-slate-700">${Number(v.low_income_households).toLocaleString()}</td>
+                        <td class="p-3 text-center">${yearBadge}</td>
+                        <td class="p-3 text-center font-mono text-slate-600">${escapeHtml(v.reported_date)}</td>
+                        <td class="p-3 text-center">
+                            <button
+                                type="button"
+                                data-focus-code="${escapeHtml(v.village_code)}"
+                                class="btn-focus-village inline-flex items-center rounded-md border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 transition"
+                            >
+                                ดูบนแผนที่
+                            </button>
+                        </td>
+                    </tr>
+                `;
+            }).join("");
+        }
+
+        // Event: ปุ่มดูบนแผนที่ (Event Delegation)
+        if (tbodyEl) {
+            tbodyEl.addEventListener("click", function (e) {
+                const btn = e.target.closest(".btn-focus-village");
+                if (!btn || !map) return;
+                const code = btn.getAttribute("data-focus-code");
+                const marker = markersByCode.get(String(code));
+                if (!marker) return;
+                const mapSection = document.getElementById("villages-map-section");
+                if (mapSection) {
+                    mapSection.scrollIntoView({ behavior: "smooth", block: "start" });
+                }
+                map.invalidateSize();
+                map.setView(marker.getLatLng(), 14, { animate: false });
+                marker.openPopup();
+            });
+        }
+
+        // Event: คลิกหัวตารางเพื่อเรียงลำดับ
+        document.querySelectorAll("th[data-sort]").forEach(th => {
+            th.addEventListener("click", function () {
+                const sortKey = th.getAttribute("data-sort");
+                if (currentSortKey === sortKey) {
+                    currentSortDir = currentSortDir === "desc" ? "asc" : "desc";
+                } else {
+                    currentSortKey = sortKey;
+                    currentSortDir = sortKey === "village_code" ? "asc" : "desc";
+                }
+                renderAll(false);
+            });
+        });
+
+        // Event: ตัวกรองและปุ่มรีเซ็ต
+        [incomeFilterEl, districtFilterEl, yearFilterEl].forEach(el => {
+            if (el) el.addEventListener("change", () => renderAll(true));
+        });
+        if (searchInputEl) {
+            searchInputEl.addEventListener("input", () => renderAll(false));
+        }
+        if (resetBtnEl) {
+            resetBtnEl.addEventListener("click", function () {
+                if (incomeFilterEl) incomeFilterEl.value = "ALL";
+                if (districtFilterEl) districtFilterEl.value = "ALL";
+                if (yearFilterEl) yearFilterEl.value = "ALL";
+                if (searchInputEl) searchInputEl.value = "";
+                currentSortKey = "avg_income_per_person";
+                currentSortDir = "desc";
+                renderAll(true);
+            });
+        }
+
+        renderAll(true);
+        if (map) {
+            setTimeout(() => map.invalidateSize(), 200);
+        }
+    });
+</script>
+{% endif %}
+{% endblock %}
