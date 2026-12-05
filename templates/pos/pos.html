@@ -1,0 +1,639 @@
+{% extends "base.html" %}
+
+{% block title %}วิเคราะห์กำลังซื้อหน้าร้าน (POS) - จ.อุบลราชธานี{% endblock %}
+
+{% block content %}
+<div class="space-y-8">
+    <!-- 1. แถบสถานะแหล่งข้อมูล เวลาซิงค์ และปุ่มรีเฟรช -->
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+            {% if data_from == "api" %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
+                <span class="w-2 h-2 mr-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                แหล่งข้อมูล: สดจาก API (Live Sync)
+            </span>
+            {% elif data_from == "cache" %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">
+                <span class="w-2 h-2 mr-1.5 rounded-full bg-blue-500"></span>
+                แหล่งข้อมูล: แคช (Cache)
+            </span>
+            {% elif data_from == "database" %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-indigo-100 text-indigo-800">
+                <span class="w-2 h-2 mr-1.5 rounded-full bg-indigo-500"></span>
+                แหล่งข้อมูล: ฐานข้อมูลในเครื่อง (SQLite)
+            </span>
+            {% else %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-rose-100 text-rose-800">
+                <span class="w-2 h-2 mr-1.5 rounded-full bg-rose-500"></span>
+                สถานะ: ดึงข้อมูลไม่สำเร็จ (Error)
+            </span>
+            {% endif %}
+
+            {% if report and report.synced_at %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-700">
+                ซิงค์ล่าสุด: {{ report.synced_at|date:"d/m/Y H:i:s" }} UTC
+            </span>
+            {% endif %}
+
+            {% if stats %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-800">
+                ปีข้อมูล {{ report.year }} · {{ stats.tx_count }} ใบเสร็จ
+            </span>
+            {% endif %}
+        </div>
+
+        <a
+            href="{% url 'pos' %}?refresh=1"
+            class="inline-flex items-center rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 transition"
+        >
+            ↻ ซิงค์ข้อมูลใหม่จาก POS API
+        </a>
+    </div>
+
+    <!-- Header & Breadcrumb -->
+    <div>
+        <nav class="mb-2 flex items-center space-x-2 text-sm text-slate-500">
+            <a href="/" class="hover:text-blue-600">หน้าหลัก</a>
+            <span>/</span>
+            <span class="text-slate-800 font-medium">ระบบขายหน้าร้าน (POS Insights)</span>
+        </nav>
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div>
+                <h1 class="text-2xl lg:text-3xl font-bold text-slate-900 tracking-tight">
+                    ข้อมูลเชิงลึกกำลังซื้อและพฤติกรรมการใช้จ่าย (POS จ.อุบลราชธานี)
+                </h1>
+                <p class="mt-1 text-sm text-slate-600">
+                    วิเคราะห์ยอดซื้อจริง ช่วงเวลาจับจ่าย ระดับสมาชิก และโครงสร้างราคาสินค้า เพื่อสนับสนุนกลยุทธ์ร้านสินค้านำเข้าและอาหารพรีเมียม
+                </p>
+            </div>
+            {% if store %}
+            <div class="flex items-center space-x-2">
+                <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-slate-900 text-white font-mono">
+                    {{ store.store_code }}
+                </span>
+                <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">
+                    {{ store.store_name }}
+                </span>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- กล่องแจ้งเตือน Error -->
+    {% if error_message %}
+    <div class="rounded-2xl border border-rose-200 bg-rose-50 p-6 shadow-sm">
+        <div class="flex items-start space-x-3">
+            <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-600 text-white font-bold text-sm">
+                !
+            </div>
+            <div class="space-y-2">
+                <h2 class="text-base font-bold text-rose-900">ไม่สามารถแสดงข้อมูล POS ได้ในขณะนี้</h2>
+                <p class="text-sm text-rose-800 leading-relaxed">{{ error_message }}</p>
+                <div class="pt-1">
+                    <a
+                        href="{% url 'pos' %}?refresh=1"
+                        class="inline-flex items-center rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 transition"
+                    >
+                        ลองซิงค์ข้อมูลใหม่อีกครั้ง
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    {% if report and stats %}
+    {% if report.upstream_warning %}
+    <div class="rounded-2xl border border-amber-300 bg-amber-50 p-4 shadow-sm">
+        <div class="flex items-start space-x-3">
+            <span class="text-amber-600 font-bold text-base">⚠️</span>
+            <div class="text-xs sm:text-sm text-amber-900 leading-relaxed">
+                <span class="font-bold">แจ้งเตือนแหล่งข้อมูลต้นทาง:</span>
+                {{ report.upstream_warning }}
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- 2. การ์ดบริบทข้อมูลเสริม + ข้อมูลสาขา S3401 + Quick Stats 4 ช่อง -->
+    <div class="rounded-2xl border border-indigo-100 bg-gradient-to-r from-indigo-50/70 to-blue-50/50 p-5 shadow-sm">
+        <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            <div class="flex items-start space-x-3">
+                <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white font-bold text-sm shadow-sm">
+                    🛒
+                </div>
+                <div class="space-y-1 text-sm">
+                    <h2 class="font-bold text-slate-900">
+                        บทบาทข้อมูล POS ต่อการวิเคราะห์เชิงลึก (Supporting Market Intelligence)
+                    </h2>
+                    <p class="text-xs text-slate-600 leading-relaxed">
+                        ข้อมูลชุดนี้เป็น <strong>ข้อมูลเชิงลึกเสริมนอกเหนือสูตรคะแนนตัดสินหลัก</strong> ใช้สะท้อนกำลังซื้อจริงของคนอุบลราชธานี (<code class="font-mono text-indigo-700">province_code = "34"</code>)
+                        จากสาขา <strong>{{ store.store_name|default:"S3401" }}</strong> ทั้งด้านมูลค่าตะกร้าสินค้า เวลาเปิด-ปิดร้านที่เหมาะสม ช่องทางรับชำระเงิน
+                        และรหัสหมู่บ้าน (<code class="font-mono text-indigo-700">village_code</code>) ของสมาชิกที่มีการใช้จ่ายสูง
+                    </p>
+                </div>
+            </div>
+            {% if store %}
+            <div class="shrink-0 rounded-xl bg-white/90 border border-indigo-100 px-4 py-2.5 text-xs text-slate-700 space-y-0.5">
+                <div class="font-bold text-slate-900">{{ store.store_name }} ({{ store.store_type|upper }})</div>
+                <div>พื้นที่ {{ store.size_sqm|floatformat:0 }} ตร.ม. · เปิด {{ store.open_date }}</div>
+                {% if store.registry_branch_no %}
+                <div class="font-mono text-[11px] text-indigo-700">รหัสสาขาทะเบียน: {{ store.registry_branch_no }}</div>
+                {% endif %}
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <span class="text-xs font-medium text-slate-500">ยอดขายรวมสาขาอุบลฯ (ปี {{ report.year }})</span>
+            <div class="mt-1 flex items-baseline">
+                <span class="text-2xl font-bold text-emerald-700">฿{{ stats.total_revenue|floatformat:"0g" }}</span>
+            </div>
+            <p class="mt-1 text-[11px] text-slate-500">
+                เฉลี่ย <strong>฿{{ stats.avg_basket_value|floatformat:"0g" }}</strong> / บิล ({{ stats.avg_basket_items }} ชิ้น/ตะกร้า)
+            </p>
+        </div>
+
+        <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <span class="text-xs font-medium text-slate-500">สมาชิกในพื้นที่ จ.อุบลราชธานี</span>
+            <div class="mt-1 flex items-baseline">
+                <span class="text-2xl font-bold text-slate-900">{{ stats.customer_count }}</span>
+                <span class="ml-1.5 text-xs text-slate-600">คน (Gold/Business {{ stats.high_tier_count }} คน)</span>
+            </div>
+            <p class="mt-1 text-[11px] text-slate-500">
+                บิลสมาชิกอุบล {{ stats.ubon_member_tx_count }} · ต่างจังหวัด {{ stats.visitor_member_tx_count }} · ขาจร {{ stats.walkin_tx_count }}
+            </p>
+        </div>
+
+        <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <span class="text-xs font-medium text-slate-500">สัดส่วนการชำระเงินไร้เงินสด</span>
+            <div class="mt-1 flex items-baseline">
+                <span class="text-2xl font-bold text-blue-700">{{ stats.cashless_pct }}%</span>
+                <span class="ml-1.5 text-xs text-slate-600">ของจำนวนใบเสร็จ</span>
+            </div>
+            <p class="mt-1 text-[11px] text-slate-500">
+                รวม QR PromptPay, บัตรเครดิต/เดบิต และโอนเงิน
+            </p>
+        </div>
+
+        <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <span class="text-xs font-medium text-slate-500">แค็ตตาล็อกสินค้าและกำไรขั้นต้น</span>
+            <div class="mt-1 flex items-baseline">
+                <span class="text-2xl font-bold text-slate-900">{{ stats.product_count }}</span>
+                <span class="ml-1.5 text-xs text-slate-600">SKU ({{ stats.category_count }} หมวด)</span>
+            </div>
+            <p class="mt-1 text-[11px] text-slate-500">
+                อัตรากำไรขั้นต้นเฉลี่ย (Gross Margin) <strong>{{ stats.avg_margin_pct }}%</strong>
+            </p>
+        </div>
+    </div>
+
+    <!-- 3. โซนกราฟวิเคราะห์กำลังซื้อและพฤติกรรม 4 มุมมอง (Grid 2x2) -->
+    <section class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
+            <div>
+                <h2 class="text-base font-bold text-slate-900">📈 ยอดขายและจำนวนใบเสร็จรายเดือน (ปี {{ report.year }})</h2>
+                <p class="text-xs text-slate-500">เปรียบเทียบมูลค่ายอดขายรวม (แท่งสีเขียวมรกต) และจำนวนใบเสร็จรายเดือน (เส้นสีน้ำเงิน)</p>
+            </div>
+            <div class="relative h-72 w-full">
+                <canvas id="pos-monthly-chart"></canvas>
+            </div>
+        </div>
+
+        <div class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
+            <div>
+                <h2 class="text-base font-bold text-slate-900">⏰ ช่วงเวลาจับจ่ายของวัน (เวลาไทย +07:00)</h2>
+                <p class="text-xs text-slate-500">ความหนาแน่นของจำนวนใบเสร็จรายชั่วโมง ช่วยวางแผนเวลาเปิด-ปิดและกะพนักงานของร้านพรีเมียม</p>
+            </div>
+            <div class="relative h-72 w-full">
+                <canvas id="pos-hourly-chart"></canvas>
+            </div>
+        </div>
+
+        <div class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
+            <div>
+                <h2 class="text-base font-bold text-slate-900">💎 กำลังซื้อแยกตามระดับสมาชิก (Member Tier)</h2>
+                <p class="text-xs text-slate-500">เปรียบเทียบรายได้เฉลี่ยต่อเดือนของสมาชิกในอุบลฯ ควบคู่กับยอดซื้อเฉลี่ยต่อบิลจริง</p>
+            </div>
+            <div class="relative h-72 w-full">
+                <canvas id="pos-tier-chart"></canvas>
+            </div>
+        </div>
+
+        <div class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
+            <div>
+                <h2 class="text-base font-bold text-slate-900">💳 สัดส่วนช่องทางการชำระเงินหน้าร้าน</h2>
+                <p class="text-xs text-slate-500">เปรียบเทียบความนิยมของช่องทางชำระเงินจากใบเสร็จทั้งหมดของสาขาอุบลราชธานี</p>
+            </div>
+            <div class="relative h-72 w-full">
+                <canvas id="pos-payment-chart"></canvas>
+            </div>
+        </div>
+    </section>
+
+    <!-- 4. ตาราง Top 10 รหัสหมู่บ้านที่มียอดใช้จ่ายสมาชิกสูงสุด -->
+    <section class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-slate-100 pb-3">
+            <div>
+                <h2 class="text-lg font-bold text-slate-900">
+                    🏘️ Top 10 รหัสหมู่บ้าน (<code class="font-mono text-sm">village_code</code>) ที่มียอดซื้อสะสมของสมาชิกสูงสุด
+                </h2>
+                <p class="text-xs text-slate-500">
+                    เชื่อมโยงข้อมูลสมาชิก POS ใน จ.อุบลราชธานี เตรียมพร้อมนำไปซ้อนทับกับพิกัดหมู่บ้าน จปฐ. ในขั้น Integration
+                </p>
+            </div>
+            <span class="text-xs text-slate-500">จัดอันดับตามยอดซื้อรวมในปี {{ report.year }}</span>
+        </div>
+
+        <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs border-collapse">
+                <thead>
+                    <tr class="border-b border-slate-200 bg-slate-50 text-slate-700 font-semibold">
+                        <th class="p-3">อันดับ</th>
+                        <th class="p-3">รหัสหมู่บ้าน (village_code)</th>
+                        <th class="p-3 text-right">จำนวนสมาชิก POS (คน)</th>
+                        <th class="p-3 text-right">รายได้เฉลี่ยสมาชิก (บาท/เดือน)</th>
+                        <th class="p-3 text-right">จำนวนใบเสร็จ (บิล)</th>
+                        <th class="p-3 text-right">ยอดซื้อสะสมรวม (บาท)</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    {% for v in top_villages_spend %}
+                    <tr class="hover:bg-slate-50 transition">
+                        <td class="p-3 font-bold text-slate-700">#{{ forloop.counter }}</td>
+                        <td class="p-3 font-mono font-semibold text-indigo-700">{{ v.village_code }}</td>
+                        <td class="p-3 text-right font-mono text-slate-800">{{ v.member_count }}</td>
+                        <td class="p-3 text-right font-mono text-slate-700">฿{{ v.avg_monthly_income|floatformat:"0g" }}</td>
+                        <td class="p-3 text-right font-mono text-slate-700">{{ v.tx_count }}</td>
+                        <td class="p-3 text-right font-mono font-bold text-emerald-700">฿{{ v.total_spend|floatformat:"2g" }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="6" class="p-6 text-center text-slate-500">ไม่มีข้อมูลยอดซื้อรายรหัสหมู่บ้าน</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <!-- 5. ตารางสำรวจสินค้าและอัตรากำไรขั้นต้น (Sortable & Filterable Product Catalog) -->
+    <section class="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+        <div class="p-5 border-b border-slate-100 space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <div>
+                    <h2 class="text-lg font-bold text-slate-900">
+                        📦 ตารางวิเคราะห์สินค้าและอัตรากำไรขั้นต้น (Product & Gross Margin Explorer)
+                    </h2>
+                    <p class="text-xs text-slate-500">
+                        กรองตามหมวดหมู่หรือคลิกหัวตารางเพื่อเรียงตามราคาขาย กำไรต่อชิ้น และ Gross Margin (%)
+                    </p>
+                </div>
+                <span class="text-xs font-medium text-slate-500">
+                    แสดงผล <span id="pos-prod-count" class="font-bold text-slate-900">{{ stats.product_count }}</span> รายการ
+                </span>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs bg-slate-50 p-3.5 rounded-xl border border-slate-200">
+                <div>
+                    <label for="pos-filter-cat" class="font-bold text-slate-700 block mb-1">กรองตามหมวดหมู่สินค้า</label>
+                    <select id="pos-filter-cat" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800">
+                        <option value="ALL">ทุกหมวดหมู่ ({{ stats.category_count }} หมวด)</option>
+                        {% for cat in categories %}
+                        <option value="{{ cat }}">{{ cat }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label for="pos-filter-search" class="font-bold text-slate-700 block mb-1">ค้นหาชื่อสินค้า หรือ SKU</label>
+                    <input
+                        type="text"
+                        id="pos-filter-search"
+                        placeholder="เช่น เนื้อ, นม, BEV-..."
+                        class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+                    />
+                </div>
+                <div class="flex items-end">
+                    <button
+                        type="button"
+                        id="pos-btn-reset"
+                        class="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
+                    >
+                        ↺ รีเซ็ตตัวกรองสินค้า
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs border-collapse">
+                <thead>
+                    <tr class="border-b border-slate-200 bg-slate-50 text-slate-700 font-semibold">
+                        <th class="p-3 cursor-pointer hover:bg-slate-100 select-none" data-sort="sku">
+                            รหัส SKU <span data-sort-icon class="text-slate-400">↕</span>
+                        </th>
+                        <th class="p-3">ชื่อสินค้า</th>
+                        <th class="p-3">หมวดหมู่</th>
+                        <th class="p-3 text-right cursor-pointer hover:bg-slate-100 select-none" data-sort="unit_price">
+                            ราคาขาย (บาท) <span data-sort-icon class="text-blue-600 font-bold">↓</span>
+                        </th>
+                        <th class="p-3 text-right cursor-pointer hover:bg-slate-100 select-none" data-sort="unit_cost">
+                            ต้นทุน (บาท) <span data-sort-icon class="text-slate-400">↕</span>
+                        </th>
+                        <th class="p-3 text-right cursor-pointer hover:bg-slate-100 select-none" data-sort="margin_baht">
+                            กำไรต่อชิ้น (บาท) <span data-sort-icon class="text-slate-400">↕</span>
+                        </th>
+                        <th class="p-3 text-right cursor-pointer hover:bg-slate-100 select-none" data-sort="margin_pct">
+                            Gross Margin (%) <span data-sort-icon class="text-slate-400">↕</span>
+                        </th>
+                    </tr>
+                </thead>
+                <tbody id="pos-products-tbody" class="divide-y divide-slate-100"></tbody>
+            </table>
+        </div>
+    </section>
+
+    {{ charts_payload|json_script:"pos-charts-data" }}
+    {{ products_payload|json_script:"pos-products-data" }}
+    {% endif %}
+</div>
+
+{% if report and stats %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" crossorigin="anonymous"></script>
+<script>
+    document.addEventListener("DOMContentLoaded", function () {
+        const chartsEl = document.getElementById("pos-charts-data");
+        const prodsEl = document.getElementById("pos-products-data");
+        if (!chartsEl || !prodsEl) return;
+
+        let chartsData = {};
+        let productsData = [];
+        try {
+            chartsData = JSON.parse(chartsEl.textContent) || {};
+            productsData = JSON.parse(prodsEl.textContent) || [];
+        } catch (err) {
+            console.error("Failed to parse POS JSON payload:", err);
+            return;
+        }
+
+        function escapeHtml(value) {
+            return String(value ?? "")
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;")
+                .replace(/'/g, "&#39;");
+        }
+
+        // ==========================================
+        // 1. วาดกราฟทั้ง 4 ชุดด้วย Chart.js
+        // ==========================================
+        if (typeof Chart !== "undefined") {
+            const mCtx = document.getElementById("pos-monthly-chart");
+            if (mCtx && chartsData.monthly) {
+                new Chart(mCtx, {
+                    type: "bar",
+                    data: {
+                        labels: chartsData.monthly.labels,
+                        datasets: [
+                            {
+                                type: "bar",
+                                label: "ยอดขายรวม (บาท)",
+                                data: chartsData.monthly.revenues,
+                                backgroundColor: "#10b981",
+                                borderRadius: 6,
+                                yAxisID: "yRev",
+                            },
+                            {
+                                type: "line",
+                                label: "จำนวนใบเสร็จ (บิล)",
+                                data: chartsData.monthly.tx_counts,
+                                borderColor: "#2563eb",
+                                backgroundColor: "#3b82f6",
+                                borderWidth: 2.5,
+                                tension: 0.25,
+                                yAxisID: "yCnt",
+                            }
+                        ]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        scales: {
+                            yRev: {
+                                position: "left",
+                                beginAtZero: true,
+                                ticks: { callback: v => "฿" + Math.round(v / 1000).toLocaleString() + "k" }
+                            },
+                            yCnt: {
+                                position: "right",
+                                beginAtZero: true,
+                                grid: { drawOnChartArea: false }
+                            }
+                        }
+                    }
+                });
+            }
+
+            const hCtx = document.getElementById("pos-hourly-chart");
+            if (hCtx && chartsData.hourly) {
+                new Chart(hCtx, {
+                    type: "bar",
+                    data: {
+                        labels: chartsData.hourly.labels,
+                        datasets: [{
+                            label: "จำนวนใบเสร็จ (บิล)",
+                            data: chartsData.hourly.tx_counts,
+                            backgroundColor: "#6366f1",
+                            borderRadius: 4,
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: { legend: { display: false } },
+                        scales: { y: { beginAtZero: true, ticks: { precision: 0 } } }
+                    }
+                });
+            }
+
+            const tCtx = document.getElementById("pos-tier-chart");
+            if (tCtx && chartsData.tiers) {
+                new Chart(tCtx, {
+                    type: "bar",
+                    data: {
+                        labels: chartsData.tiers.labels,
+                        datasets: [
+                            {
+                                label: "รายได้เฉลี่ยสมาชิก (บาท/เดือน)",
+                                data: chartsData.tiers.avg_incomes,
+                                backgroundColor: "#3b82f6",
+                                borderRadius: 6,
+                                yAxisID: "yInc",
+                            },
+                            {
+                                label: "ยอดซื้อเฉลี่ยต่อบิล (บาท)",
+                                data: chartsData.tiers.avg_baskets,
+                                backgroundColor: "#f59e0b",
+                                borderRadius: 6,
+                                yAxisID: "yBsk",
+                            }
+                        ]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        scales: {
+                            yInc: {
+                                position: "left",
+                                beginAtZero: true,
+                                ticks: { callback: v => "฿" + Number(v).toLocaleString() }
+                            },
+                            yBsk: {
+                                position: "right",
+                                beginAtZero: true,
+                                grid: { drawOnChartArea: false },
+                                ticks: { callback: v => "฿" + Number(v).toLocaleString() }
+                            }
+                        }
+                    }
+                });
+            }
+
+            const pCtx = document.getElementById("pos-payment-chart");
+            if (pCtx && chartsData.payments) {
+                new Chart(pCtx, {
+                    type: "doughnut",
+                    data: {
+                        labels: chartsData.payments.labels,
+                        datasets: [{
+                            data: chartsData.payments.tx_counts,
+                            backgroundColor: ["#10b981", "#2563eb", "#f59e0b", "#6366f1", "#64748b"],
+                        }]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: {
+                            legend: { position: "right" }
+                        }
+                    }
+                });
+            }
+        }
+
+        // ==========================================
+        // 2. ตารางสำรวจสินค้า (กรอง + เรียงลำดับ)
+        // ==========================================
+        let sortKey = "unit_price";
+        let sortDir = "desc";
+
+        const catEl = document.getElementById("pos-filter-cat");
+        const searchEl = document.getElementById("pos-filter-search");
+        const resetEl = document.getElementById("pos-btn-reset");
+        const tbodyEl = document.getElementById("pos-products-tbody");
+        const countLabelEl = document.getElementById("pos-prod-count");
+
+        function updateSortIndicators() {
+            document.querySelectorAll("th[data-sort]").forEach(th => {
+                const k = th.getAttribute("data-sort");
+                const icon = th.querySelector("[data-sort-icon]");
+                if (!icon) return;
+                if (k === sortKey) {
+                    icon.textContent = sortDir === "asc" ? "↑" : "↓";
+                    icon.className = "text-blue-600 font-bold";
+                    th.setAttribute("aria-sort", sortDir === "asc" ? "ascending" : "descending");
+                } else {
+                    icon.textContent = "↕";
+                    icon.className = "text-slate-400";
+                    th.setAttribute("aria-sort", "none");
+                }
+            });
+        }
+
+        function renderProducts() {
+            updateSortIndicators();
+            const cat = catEl ? catEl.value : "ALL";
+            const q = (searchEl ? searchEl.value : "").trim().toLowerCase();
+
+            const rows = productsData.filter(p => {
+                if (cat !== "ALL" && p.category !== cat) return false;
+                if (q) {
+                    const hay = `${p.sku} ${p.product_name} ${p.category}`.toLowerCase();
+                    if (!hay.includes(q)) return false;
+                }
+                return true;
+            });
+
+            rows.sort((a, b) => {
+                const va = a[sortKey];
+                const vb = b[sortKey];
+                const cmp = typeof va === "number" && typeof vb === "number"
+                    ? va - vb
+                    : String(va).localeCompare(String(vb), "th");
+                return sortDir === "asc" ? cmp : -cmp;
+            });
+
+            if (countLabelEl) countLabelEl.textContent = rows.length.toLocaleString();
+            if (!tbodyEl) return;
+
+            if (rows.length === 0) {
+                tbodyEl.innerHTML = `
+                    <tr>
+                        <td colspan="7" class="p-8 text-center text-slate-500 text-sm">
+                            ไม่พบสินค้าที่ตรงกับเงื่อนไขการค้นหา
+                        </td>
+                    </tr>
+                `;
+                return;
+            }
+
+            tbodyEl.innerHTML = rows.map(p => `
+                <tr class="hover:bg-slate-50 transition">
+                    <td class="p-3 font-mono font-semibold text-slate-800">${escapeHtml(p.sku)}</td>
+                    <td class="p-3 font-medium text-slate-900">${escapeHtml(p.product_name)}</td>
+                    <td class="p-3">
+                        <span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-700">
+                            ${escapeHtml(p.category)}
+                        </span>
+                    </td>
+                    <td class="p-3 text-right font-mono font-semibold text-slate-900">฿${Number(p.unit_price).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                    <td class="p-3 text-right font-mono text-slate-600">฿${Number(p.unit_cost).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                    <td class="p-3 text-right font-mono text-emerald-700 font-semibold">฿${Number(p.margin_baht).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                    <td class="p-3 text-right font-mono font-bold text-indigo-700">${Number(p.margin_pct).toFixed(1)}%</td>
+                </tr>
+            `).join("");
+        }
+
+        document.querySelectorAll("th[data-sort]").forEach(th => {
+            th.addEventListener("click", function () {
+                const k = th.getAttribute("data-sort");
+                if (sortKey === k) {
+                    sortDir = sortDir === "desc" ? "asc" : "desc";
+                } else {
+                    sortKey = k;
+                    sortDir = k === "sku" ? "asc" : "desc";
+                }
+                renderProducts();
+            });
+        });
+
+        if (catEl) catEl.addEventListener("change", renderProducts);
+        if (searchEl) searchEl.addEventListener("input", renderProducts);
+        if (resetEl) {
+            resetEl.addEventListener("click", function () {
+                if (catEl) catEl.value = "ALL";
+                if (searchEl) searchEl.value = "";
+                sortKey = "unit_price";
+                sortDir = "desc";
+                renderProducts();
+            });
+        }
+
+        renderProducts();
+    });
+</script>
+{% endif %}
+{% endblock %}

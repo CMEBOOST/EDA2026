@@ -1,0 +1,81 @@
+# แผนผังความสัมพันธ์และการเชื่อมโยงข้อมูล (Data Relationships & Linkage Map)
+
+เอกสารนี้สรุปแหล่งข้อมูล ตารางในฐานข้อมูล SQLite คอลัมน์ที่ใช้เชื่อมโยง และเงื่อนไขทางธุรกิจของโปรเจกต์กลุ่ม 4 (**ร้านสินค้านำเข้าและอาหารพรีเมียม จ.อุบลราชธานี**) สำหรับใช้อ้างอิงตอนพัฒนาแอป `integration` และใช้ตอบ **สิ่งที่ต้องส่งข้อที่ 2 (แผนผังการเชื่อมข้อมูล)**
+
+---
+
+## 1. การแบ่งระดับการใช้ข้อมูล (2-Layer Strategy)
+
+1. **Layer 1 — ข้อมูลหลักสำหรับสูตรตัดสิน (Core Decision Data):**
+   - ใช้คำนวณค่า **`ลูกค้าเป้าหมาย (คน)`** เพื่อจัดอันดับห้องเช่าทั้ง **7 ห้อง** ตามเกณฑ์โจทย์อย่างเคร่งครัด
+   - ประกอบด้วย 3 แหล่ง: **`realestate`** (พิกัดห้องเช่า) + **`labor`** (พิกัดที่ทำงาน & เงินเดือนลูกจ้าง) + **`villages`** (พิกัดหมู่บ้าน & รายได้เฉลี่ย จปฐ.)
+2. **Layer 2 — ข้อมูลเชิงลึกเสริมการวิเคราะห์ธุรกิจ (Supporting Market Intelligence):**
+   - **ไม่นำไปบวกปนในสูตรคะแนนหลัก** แต่ใช้อธิบายกำลังซื้อจริงในพื้นที่ พฤติกรรมการช้อปปิ้ง ช่วงเวลาเปิด-ปิดร้าน และหมวดสินค้าที่เหมาะสม
+   - ประกอบด้วย: **`pos`** (เชื่อมกับหมู่บ้านผ่าน `village_code` และเชื่อมกับทะเบียนสาขาผ่าน `registry_branch_no`)
+
+---
+
+## 2. แผนผังความสัมพันธ์ของตารางทั้งหมด (ER & Spatial Linkage Diagram)
+
+```mermaid
+flowchart TB
+    subgraph CORE["Layer 1: ข้อมูลหลักคำนวณคะแนนตัดสิน (รัศมี ≤ 2.0 กม.)"]
+        RE["🏠 RealEstateListing (realestate)<br/>• listing_id (PK, 7 ห้อง)<br/>• latitude, longitude<br/>• rent_baht, area_sqm"]
+        LC["🏢 LaborCompany (labor)<br/>• company_id (PK, 16 บริษัท)<br/>• latitude, longitude (ที่ทำงาน)<br/>• industry_th, employees"]
+        LW["👷 LaborWorker (labor)<br/>• worker_id (PK, 316 คน)<br/>• company_id (FK)<br/>• monthly_salary, sample_weight<br/>• home_lat, home_lon"]
+        VL["🏡 Village (villages)<br/>• village_code (PK, 43 หมู่บ้าน)<br/>• latitude, longitude<br/>• population, avg_income_per_person<br/>• data_year (2568 หลัก / 2567 สำรอง)"]
+    end
+
+    subgraph SUPPORT["Layer 2: ข้อมูลเชิงลึกกำลังซื้อเสริม (POS จ.อุบลฯ รหัสจังหวัด '34')"]
+        PC["💳 PosCustomer (pos)<br/>• customer_id (PK, 650 คน)<br/>• province_code = '34'<br/>• member_tier, monthly_income<br/>• village_code"]
+        PT["🧾 PosTransaction (pos)<br/>• txn_id (PK, 3,586 บิล ปี 2025)<br/>• store_code = 'S3401'<br/>• customer_id (Nullable)<br/>• txn_time (+07:00), total_amount, payment_method"]
+        PS["🛒 PosStore (pos)<br/>• store_code = 'S3401'<br/>• province_code = '34'<br/>• registry_branch_no = '00082'"]
+        PP["📦 PosProduct (pos)<br/>• sku (PK, 114 รายการ)<br/>• category, unit_price, unit_cost"]
+    end
+
+    RE <-->|"Spatial Join (Haversine ≤ 2.0 กม.)<br/>เทียบพิกัดห้องเช่า กับ พิกัดบริษัท"| LC
+    LC -->|"1 : N (ForeignKey: company_id)<br/>กรอง monthly_salary ≥ 35,000<br/>รวมค่า SUM(sample_weight)"| LW
+    RE <-->|"Spatial Join (Haversine ≤ 2.0 กม.)<br/>เทียบพิกัดห้องเช่า กับ พิกัดหมู่บ้าน<br/>กรอง avg_income_per_person ≥ 100,000"| VL
+
+    VL <-.->|"Key Join: village_code<br/>(ตรงกัน 602 / 650 คน ใน 11 หมู่บ้าน)"| PC
+    PC <-.->|"Key Join: customer_id<br/>(บิลสมาชิกอุบล 1,798 บิล)"| PT
+    PS -->|"Key Join: store_code ('S3401')"| PT
+```
+
+---
+
+## 3. ตารางสรุปวิธีเชื่อมข้อมูลครบทั้ง 3 มิติ (รหัส / พิกัด-รัศมี / ช่วงเวลา)
+
+| คู่ตารางที่เชื่อมกัน | ประเภทการเชื่อม | คอลัมน์ / เงื่อนไขที่ใช้เชื่อม | มิติช่วงเวลา (Temporal) | บทบาทในการวิเคราะห์ |
+| :--- | :--- | :--- | :--- | :--- |
+| **`RealEstateListing` $\leftrightarrow$ `LaborCompany`** | **เชิงพื้นที่ (Spatial Radius)** | คำนวณระยะทาง Haversine ระหว่าง `(RE.latitude, RE.longitude)` กับ `(LC.latitude, LC.longitude)` **$\le 2.0$ กม.** | ข้อมูลสำรวจปัจจุบัน | คัดกรองบริษัทที่ตั้งอยู่ในรัศมี 2 กม. รอบห้องเช่าแต่ละแห่ง |
+| **`LaborCompany` $\leftrightarrow$ `LaborWorker`** | **เชิงรหัส (ForeignKey `1:N`)** | `LaborWorker.company_id = LaborCompany.id` พร้อมกรอง `monthly_salary >= 35000` | ข้อมูลสำรวจปัจจุบัน | ประมาณการจำนวนพนักงานรายได้สูงจาก `SUM(sample_weight)` |
+| **`RealEstateListing` $\leftrightarrow$ `Village`** | **เชิงพื้นที่ (Spatial Radius)** | คำนวณระยะทาง Haversine ระหว่าง `(RE.latitude, RE.longitude)` กับ `(Village.latitude, Village.longitude)` **$\le 2.0$ กม.** พร้อมกรอง `avg_income_per_person >= 100000` | **ปี พ.ศ. 2568 เป็นหลัก** หากขาดหายใช้ **ปี พ.ศ. 2567** (ตัดแถวที่ว่างทั้ง 2 ปีออก) | นับจำนวนประชากร (`SUM(population)`) ของหมู่บ้านรายได้สูงรอบห้องเช่า |
+| **`Village` $\leftrightarrow$ `PosCustomer`** | **เชิงรหัส (`village_code`)** | `Village.village_code = PosCustomer.village_code` (รหัสหมู่บ้าน 8 หลักขึ้นต้นด้วย `34`) | ข้อมูลสมาชิกสะสม | **(Insight เสริม)** ดูจำนวนสมาชิกห้าง รายได้ต่อเดือน และกำลังซื้อจริงในแต่ละหมู่บ้าน |
+| **`PosCustomer` $\leftrightarrow$ `PosTransaction`** | **เชิงรหัส (`customer_id`)** | `PosCustomer.customer_id = PosTransaction.customer_id` (รหัสรูปแบบ `C-xxxxxx`, รองรับบิลขาจรที่เป็น `NULL`) | **1 ม.ค. – 31 ธ.ค. 2025** (เขตเวลาไทย `+07:00`) | **(Insight เสริม)** วิเคราะห์ยอดซื้อต่อตะกร้า ช่วงเวลาขายดี และวิธีชำระเงินตามระดับสมาชิก |
+| **`PosStore` $\leftrightarrow$ `PosTransaction`** | **เชิงรหัส (`store_code`)** | `PosStore.store_code = PosTransaction.store_code` (`"S3401"`) | ปี ค.ศ. 2025 | **(Insight เสริม)** กรองเฉพาะธุรกรรมที่เกิดในสาขาไฮเปอร์มาร์เก็ต จ.อุบลราชธานี |
+| **`PosStore` $\leftrightarrow$ `sim-registry`** *(อนาคตถ้าใช้)* | **เชิงรหัส (`registry_branch_no`)** | `PosStore.registry_branch_no = "00082"` | ปัจจุบัน | เผื่อต้องการดึงพิกัดที่ตั้งของห้าง `S3401` มาปักหมุดเทียบกับห้องเช่าทั้ง 7 ห้อง |
+
+---
+
+## 4. รายละเอียดแหล่งข้อมูลและจำนวนข้อมูลจริงในฐานข้อมูลปัจจุบัน
+
+| แอป (`apps/*`) | แหล่งต้นทาง & การยืนยันตัวตน | ตารางหลักใน SQLite | จำนวนข้อมูลจริง (จ.อุบลฯ) | ปัญหาคุณภาพข้อมูลที่พบและวิธีจัดการ |
+| :--- | :--- | :--- | :--- | :--- |
+| **`realestate`** | `sim-realestate` (HTML Scrape + Header `X-API-Key`) | `RealEstateListing` | **7 ห้องเช่า** | • ค่าเช่า/พื้นที่ติดหน่วยภาษาไทย (`฿18,300 / เดือน`, `87 ตร.ม.`) $\rightarrow$ แปลงเป็น `float` ล้วน<br/>• แท็ก `<h1>` เป็นชื่อเว็บ $\rightarrow$ ดึงชื่อประกาศจริงจาก `<h2>`<br/>• ติด Rate Limit 409/429 ง่าย $\rightarrow$ มี Cache + DB Fallback |
+| **`labor`** | `sim-labor` (`/api/companies` JSON + HTTP Basic Auth) | `LaborCompany`, `LaborWorker` | **16 บริษัท / 316 ลูกจ้าง** *(เงินเดือน $\ge 35k$ จำนวน 98 คน = น้ำหนักรวม 619.82 คน)* | • `workers` ซ้อนเป็น JSON array ในบริษัท $\rightarrow$ Flatten แยกเป็น 2 ตารางผูก FK<br/>• `registration_no` ว่าง 3 บริษัท $\rightarrow$ รองรับค่า `NULL`<br/>• แบ่งหน้า `offset`/`limit` $\rightarrow$ วนดึงครบทุกหน้าและตรวจเทียบกับ `total` |
+| **`villages`** | `sim-villages` (`/jpt/report.xlsx` Excel 2 Sheets + Header `X-API-Key`) | `Village` | **43 หมู่บ้าน** *(จากต้นทาง 44 แห่ง; เข้าเกณฑ์ $\ge 100k$ จำนวน 1 แห่ง คือ `34151502` บ้านโพธิ์ไทร 131,204 บ./ปี)* | • 3 แถวแรกเป็นหัวรายงาน $\rightarrow$ เริ่มอ่านคอลัมน์ที่แถว 4<br/>• `34152601` ปี 2568 ว่าง $\rightarrow$ Fallback ใช้แถวปี 2567 แทน<br/>• `34010702` (บ้านบ่อทอง) ว่างทั้ง 2 ปี $\rightarrow$ ตัดออกและบันทึกใน `VillageSyncMeta` |
+| **`pos`** | `sim-pos` (`/v1/*` JSON Cursor Pagination + Header `X-API-Key`) | `PosStore`, `PosProduct`, `PosCustomer`, `PosTransaction` | **1 สาขา (`S3401`), 114 สินค้า, 650 สมาชิกอุบลฯ, 3,586 ใบเสร็จ** *(ยอดรวม 9.89 ล้านบาท)* | • ใช้รหัสจังหวัด `"34"` แทนชื่อภาษาไทย `"อุบลราชธานี"`<br/>• จำกัด 60 req/นาที $\rightarrow$ ดึงครั้งเดียวเก็บลง SQLite แบบ `bulk_create` + Retry เมื่อติด 429<br/>• เวลาใบเสร็จเป็น `+07:00` $\rightarrow$ แปลงเขตเวลาไทยตรงกันทั้งขาเข้าและขาออก |
+
+---
+
+## 5. กฎเหล็กกันพลาดสำหรับขั้นตอนคำนวณใน `apps/integration`
+
+1. **พิกัดฝั่งแรงงานต้องใช้พิกัด "สถานที่ทำงาน" เท่านั้น:**
+   - เกณฑ์โจทย์ระบุว่า *"และสถานที่ทำงานอยู่ในรัศมี 2 กม."* ดังนั้นต้องวัดระยะทางจาก `(RealEstateListing.latitude, longitude)` ไปยัง **`(LaborCompany.latitude, longitude)`** (ห้ามเผลอวัดไปที่ `LaborWorker.home_lat, home_lon`)
+2. **ห้ามนับจำนวนแถวลูกจ้างตรงๆ ต้องใช้ `sample_weight`:**
+   - ใช้ผลรวม `SUM(LaborWorker.sample_weight)` ของลูกจ้างที่ `monthly_salary >= 35000` ในบริษัทที่อยู่ในรัศมี $\le 2.0$ กม.
+3. **ป้องกันการนับซ้ำ:**
+   - ต่อ 1 ห้องเช่า บริษัทแต่ละแห่ง (`company_id`) และหมู่บ้านแต่ละแห่ง (`village_code`) ต้องถูกนับเพียงครั้งเดียว (แต่บริษัทหรือหมู่บ้านเดียวกันสามารถอยู่ในรัศมี 2 กม. ของห้องเช่ามากกว่า 1 ห้องได้ หากห้องเช่าตั้งอยู่ใกล้กัน)
+4. **แยกตัวเลขคะแนนหลักออกจากข้อมูล POS อย่างชัดเจน:**
+   - สูตรจัดอันดับใช้เฉพาะ `พนักงานเป้าหมาย (ถ่วงน้ำหนัก) + ประชากรหมู่บ้านเป้าหมาย` ส่วนยอดซื้อ POS ของหมู่บ้านในรัศมีให้นำไปแสดงเป็นคอลัมน์/กราฟ Insight ประกอบการตัดสินใจเท่านั้น

@@ -26,11 +26,12 @@ $$\text{ลูกค้าเป้าหมาย (คน)} = \text{แรง�
 
 | Service / App | หน้าที่และบทบาทในโจทย์ | สถานะ | หมายเหตุสำคัญ |
 | :--- | :--- | :---: | :--- |
-| **`realestate`** | ดึงข้อมูลห้องเช่า 7 แห่ง, สเปก, พิกัด | ✅ เสร็จแล้ว | Scrape HTML + Caching + Overview Map + DB Fallback |
+| **`realestate`** | ดึงข้อมูลห้องเช่า 7 แห่ง, สเปก, พิกัด | ✅ เสร็จแล้ว | Scrape HTML (`http_client` + `parsers.py`) + Pydantic Schemas + Relational DB Fallback (`RealEstateListing`) + Overview & Mini Maps |
 | **`labor`** | ข้อมูลนายจ้าง, ลูกจ้างตัวอย่าง, พิกัดบริษัท | ✅ เสร็จแล้ว | Auto-pagination + Pydantic Schemas + Relational DB Fallback (`LaborCompany` / `LaborWorker`) + Residence Heatmap |
 | **`villages`** | ข้อมูล จปฐ. รายได้และประชากรหมู่บ้าน | ✅ เสร็จแล้ว | อ่าน `.xlsx` ใน Memory (`openpyxl`) + Fallback ปี 68→67 + รายงาน Data Quality + Relational DB Fallback + กราฟ EDA & แผนที่ Leaflet |
 | **`integration`** | คำนวณระยะทาง Haversine 2 กม. และจัดอันดับ 7 ห้อง | ⏳ รอดำเนินการ | รวมตัวเลขแรงงาน + จปฐ. เพื่อเลือกห้องที่ดีที่สุด |
-| **`services เสริม`** | `pos`, `weather`, `traffic`, `hospital` ฯลฯ | ⚪ บริบทเสริม | สำหรับแสดงข้อมูลบริบทเพิ่มเติมใน Dashboard |
+| **`pos`** | ข้อมูลขายหน้าร้าน จ.อุบลฯ (สาขา `S3401`, สินค้า, สมาชิก, ใบเสร็จ) | ✅ เสร็จแล้ว | Cursor Pagination + Relational DB + กราฟวิเคราะห์กำลังซื้อ 4 มุมมอง & ตาราง Gross Margin |
+| **`services เสริมอื่น`** | `registry`, `weather`, `traffic`, `hospital` ฯลฯ | ⚪ บริบทเสริม | สำหรับแสดงข้อมูลบริบทเพิ่มเติมใน Dashboard |
 
 ---
 
@@ -47,15 +48,17 @@ group4/
 │  ├─ schemas.py            # Pydantic Schemas กลางสำหรับ Validate ข้อมูล
 │  └─ settings.py           # Pydantic Settings โหลดคอนฟิกจาก .env
 ├─ apps/
-│  ├─ realestate/           # จัดการข้อมูลห้องเช่า 7 แห่ง
+│  ├─ realestate/           # จัดการข้อมูลห้องเช่า 7 แห่ง (services.py, parsers.py, models.py)
 │  ├─ labor/                # จัดการข้อมูลแรงงานและนายจ้าง (services.py, models.py)
 │  ├─ villages/             # จัดการข้อมูลหมู่บ้าน จปฐ. (services.py, parsers.py, models.py)
+│  ├─ pos/                  # จัดการข้อมูลขายหน้าร้าน จ.อุบลฯ (services.py, models.py)
 │  └─ integration/          # คำนวณระยะทางและจัดอันดับห้องเช่า
 ├─ templates/               # Shared HTML Templates (Tailwind CSS)
 │  ├─ base.html             # Layout หลัก (Sidebar + Header)
 │  ├─ realestate/           # หน้าเว็บห้องเช่า
 │  ├─ labor/                # หน้าเว็บแรงงาน
-│  └─ villages/             # หน้าเว็บข้อมูลหมู่บ้าน จปฐ. (กราฟ EDA + แผนที่ + ตาราง)
+│  ├─ villages/             # หน้าเว็บข้อมูลหมู่บ้าน จปฐ. (กราฟ EDA + แผนที่ + ตาราง)
+│  └─ pos/                  # หน้าเว็บวิเคราะห์กำลังซื้อหน้าร้าน POS จ.อุบลฯ
 ├─ theme/                   # Tailwind CSS Theme Application
 ├─ pyproject.toml           # การจัดการ Dependencies ด้วย uv
 ├─ uv.lock
@@ -106,6 +109,7 @@ External API / Web
 | `/` | **ประกาศห้องเช่า (Real Estate)** | รายละเอียดโจทย์กลุ่ม 4, สเปกห้องเช่า 7 แห่ง, แผนที่ Leaflet |
 | `/labor/` | **ข้อมูลแรงงาน (Labor)** | สถานประกอบการ 16 แห่ง, Heatmap ที่พักอาศัยคนเงินเดือน $\ge 35k$ |
 | `/villages/` | **ข้อมูลหมู่บ้าน (Villages)** | ข้อมูล จปฐ. จ.อุบลราชธานี (ปี 68 สำรอง 67), รายงาน Data Quality, กราฟ EDA 2 ภาพ, แผนที่ Leaflet และตารางจัดเรียง (รองรับ `?refresh=1`) |
+| `/pos/` | **ระบบขายหน้าร้าน (POS Insights)** | ยอดขายสาขา `S3401` ปี 2025, พฤติกรรมการช้อปปิ้งรายชั่วโมง, กำลังซื้อตามระดับสมาชิก/`village_code` และตาราง Gross Margin สินค้า |
 | `/integration/`| **การบูรณาการข้อมูล (Integration)** | คำนวณรัศมี 2 กม. และผลจัดอันดับ (กำลังพัฒนา) |
 | `/admin/` | **Django Admin** | ระบบจัดการฐานข้อมูลหลังบ้าน |
 
@@ -154,7 +158,7 @@ External API / Web
 
 7. รันชุดทดสอบระบบ (Unit Tests):
    ```powershell
-   uv run python manage.py test apps.villages.tests apps.labor.tests apps.realestate.tests
+   uv run python manage.py test apps.villages.tests apps.labor.tests apps.realestate.tests apps.pos.tests
    ```
 
 ---
