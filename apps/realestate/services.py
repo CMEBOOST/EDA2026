@@ -1,221 +1,279 @@
-import re
+import logging
 import time
 from urllib.parse import urljoin
-import logging
 
-import httpx
-from bs4 import BeautifulSoup
 from django.core.cache import cache
+from django.db import transaction
+from pydantic import ValidationError
 
+from core.http_client import http_client
+from core.schemas import (
+    RealEstateChallenge,
+    RealEstateListingRecord,
+    RealEstateListingsResponse,
+)
 from core.settings import settings
 
-from .models import Realestate_model
+from .models import RealEstateChallengeMeta, RealEstateListing
+from .parsers import (
+    has_next_page_html,
+    parse_challenge_html,
+    parse_listing_detail_html,
+    parse_listing_links_html,
+)
 
 logger = logging.getLogger(__name__)
 
-data_from = None
-def getChallenge() -> dict:
-    cache_key = "realestate:challenge:v1"
-    cached_data = cache.get(cache_key)
+REALESTATE_CHALLENGE_CACHE_KEY = "realestate:challenge:v2"
+REALESTATE_LISTINGS_CACHE_KEY = "realestate:listings:v3"
+REALESTATE_CHALLENGE_CACHE_TIMEOUT = 24 * 60 * 60
+REALESTATE_LISTINGS_CACHE_TIMEOUT = 15 * 60
+REALESTATE_DB_FALLBACK_CACHE_TIMEOUT = 60
+MAX_LISTING_PAGES = 20
+DETAIL_FETCH_DELAY_SEC = 0.15
 
-    if cached_data is not None:
-        return cached_data
-    
-    response = httpx.get(
-        settings.service_realestate,
-        headers={"X-API-Key": settings.X_API_Key},
-        timeout=settings.api_timeout,
+
+def _sanitize_error(message: str) -> str:
+    sanitized = message
+    api_key = settings.X_API_Key
+    if api_key and api_key in sanitized:
+        sanitized = sanitized.replace(api_key, "[REDACTED]")
+    if len(sanitized) > 240:
+        sanitized = sanitized[:240] + "..."
+    if "HTTP Error 409" in sanitized or "HTTP Error 429" in sanitized:
+        return f"API ติดจำกัดความถี่ (Rate Limit — รอประมาณ 1 นาทีแล้วลองใหม่): {sanitized}"
+    return sanitized
+
+
+def _save_challenge_to_db(challenge: RealEstateChallenge) -> RealEstateChallenge:
+    payload = challenge.model_dump(exclude={"synced_at", "upstream_warning"})
+    meta, _ = RealEstateChallengeMeta.objects.update_or_create(
+        key="default",
+        defaults={"challenge": payload},
+    )
+    return challenge.model_copy(update={"synced_at": meta.synced_at})
+
+
+def _load_challenge_from_db(upstream_warning: str) -> RealEstateChallenge | None:
+    meta = RealEstateChallengeMeta.objects.filter(key="default").first()
+    if meta is None or not meta.challenge:
+        return None
+    chall = RealEstateChallenge.model_validate(meta.challenge)
+    return chall.model_copy(
+        update={
+            "synced_at": meta.synced_at,
+            "upstream_warning": upstream_warning,
+        }
     )
 
-    if response.status_code == 409:
-        raise RuntimeError(
-            "Real Estate API rate limit: รออย่างน้อย 1 นาทีแล้วลองใหม่"
-        )
 
-    response.raise_for_status()
+def _save_listings_to_db(
+    listings: list[RealEstateListingRecord],
+) -> RealEstateListingsResponse:
+    kept_ids = [item.listing_id for item in listings]
 
-    soup = BeautifulSoup(response.text, "html.parser")
+    with transaction.atomic():
+        RealEstateListing.objects.exclude(listing_id__in=kept_ids).delete()
 
-    title = soup.select_one("h2")
-    brief = soup.select_one("div.brief")
-    brief_paragraphs = (
-        [paragraph.get_text(" ", strip=True) for paragraph in brief.select("p")]
-        if brief
-        else []
-    )
-
-    sections = {}
-    for heading in soup.select("h3"):
-        heading_text = heading.get_text(" ", strip=True)
-        content = []
-
-        for sibling in heading.find_next_siblings():
-            if sibling.name == "h3":
-                break
-
-            if sibling.name in {"p", "ol", "ul"}:
-                if sibling.name in {"ol", "ul"}:
-                    content.extend(
-                        item.get_text(" ", strip=True)
-                        for item in sibling.select("li")
-                    )
-                elif heading_text != "สิ่งที่ต้องส่ง":
-                    content.append(sibling.get_text(" ", strip=True))
-
-        sections[heading_text] = content
-
-    challenge = {
-        "title": title.get_text(" ", strip=True) if title else None,
-        "brief": brief_paragraphs,
-        "sections": sections,
-        "deliverables": sections.get("สิ่งที่ต้องส่ง", []),
-        "criteria": sections.get("เกณฑ์ตัดสิน", []),
-        "data_requirements": sections.get("ข้อมูล", []),
-    }
-
-    cache.set(cache_key, challenge, timeout=24 * 60 * 60)
-    Realestate_model.objects.update_or_create(
-        pk=1,
-        defaults={"challenge": challenge}
-    )
-    data_from = "API"
-    return challenge
-
-
-def getData() -> tuple[list[dict], str]:
-    cache_key = "realestate:listings:v2"
-    cached_data = cache.get(cache_key)
-
-    if cached_data is not None:
-        return cached_data, "cache"
-
-    try:
-        headers = {"X-API-Key": settings.X_API_Key}
-        all_listings = []
-
-        for page in range(1, 4):
-            url = f"{settings.service_realestate}/listings"
-
-            response = httpx.get(
-                url,
-                params={"page": page},
-                headers=headers,
-                timeout=settings.api_timeout,
+        for item in listings:
+            RealEstateListing.objects.update_or_create(
+                listing_id=item.listing_id,
+                defaults={
+                    "title": item.title,
+                    "rent_baht": item.rent_baht,
+                    "area_sqm": item.area_sqm,
+                    "floors": item.floors,
+                    "width_m": item.width_m,
+                    "parking_slots": item.parking_slots,
+                    "parking_text": item.parking_text,
+                    "available_from": item.available_from,
+                    "address": item.address,
+                    "latitude": item.latitude,
+                    "longitude": item.longitude,
+                    "map_url": item.map_url,
+                },
             )
 
-            if response.status_code == 409:
-                raise RuntimeError(
-                    "Real Estate API rate limit: รออย่างน้อย 1 นาทีแล้วลองใหม่"
-                )
+        meta, _ = RealEstateChallengeMeta.objects.get_or_create(key="default")
+        meta.total_listings = len(listings)
+        meta.save(update_fields=["total_listings", "synced_at"])
 
-            response.raise_for_status()
+    ordered = sorted(listings, key=lambda x: x.listing_id)
+    return RealEstateListingsResponse(
+        listings=ordered,
+        synced_at=meta.synced_at,
+    )
 
-            soup = BeautifulSoup(response.text, "html.parser")
-            cards = soup.select("div.card")
 
-            if not cards:
+def _load_listings_from_db(
+    upstream_warning: str,
+) -> RealEstateListingsResponse | None:
+    db_rows = list(RealEstateListing.objects.order_by("listing_id"))
+    if not db_rows:
+        return None
+
+    meta = RealEstateChallengeMeta.objects.filter(key="default").first()
+    synced_at = meta.synced_at if meta else db_rows[0].updated_at
+
+    records = [
+        RealEstateListingRecord(
+            listing_id=r.listing_id,
+            title=r.title,
+            rent_baht=r.rent_baht,
+            area_sqm=r.area_sqm,
+            floors=r.floors,
+            width_m=r.width_m,
+            parking_slots=r.parking_slots,
+            parking_text=r.parking_text,
+            available_from=r.available_from,
+            address=r.address,
+            latitude=r.latitude,
+            longitude=r.longitude,
+            map_url=r.map_url,
+        )
+        for r in db_rows
+    ]
+
+    return RealEstateListingsResponse(
+        listings=records,
+        synced_at=synced_at,
+        upstream_warning=upstream_warning,
+    )
+
+
+def get_realestate_challenge(
+    force_refresh: bool = False,
+) -> tuple[RealEstateChallenge, str]:
+    if not force_refresh:
+        cached = cache.get(REALESTATE_CHALLENGE_CACHE_KEY)
+        if cached is not None:
+            return cached, "cache"
+
+    base_url = settings.service_realestate.rstrip("/")
+    headers = {"X-API-Key": settings.X_API_Key}
+
+    try:
+        response = http_client.get(base_url, headers=headers)
+        parsed = parse_challenge_html(response.text)
+        saved = _save_challenge_to_db(parsed)
+        cache.set(
+            REALESTATE_CHALLENGE_CACHE_KEY,
+            saved,
+            timeout=REALESTATE_CHALLENGE_CACHE_TIMEOUT,
+        )
+        return saved, "api"
+    except (RuntimeError, ValidationError, ValueError) as exc:
+        safe_reason = _sanitize_error(str(exc))
+        logger.warning(
+            "ไม่สามารถดึงหน้าโจทย์ Real Estate สดได้ (%s): กำลังตรวจสอบข้อมูลสำรองในฐานข้อมูล",
+            safe_reason,
+        )
+        fb = _load_challenge_from_db(
+            upstream_warning=f"ดึงโจทย์สดไม่สำเร็จ ({safe_reason}) — แสดงข้อมูลสำรองจากฐานข้อมูล"
+        )
+        if fb is not None:
+            cache.set(
+                REALESTATE_CHALLENGE_CACHE_KEY,
+                fb,
+                timeout=REALESTATE_DB_FALLBACK_CACHE_TIMEOUT,
+            )
+            return fb, "database"
+        raise RuntimeError(
+            f"ไม่สามารถดึงข้อมูลโจทย์ Real Estate ได้ ({safe_reason}) และไม่มีข้อมูลสำรองในฐานข้อมูล"
+        ) from exc
+
+
+def get_realestate_listings(
+    force_refresh: bool = False,
+) -> tuple[RealEstateListingsResponse, str]:
+    if not force_refresh:
+        cached = cache.get(REALESTATE_LISTINGS_CACHE_KEY)
+        if cached is not None:
+            return cached, "cache"
+
+    base_url = settings.service_realestate.rstrip("/")
+    headers = {"X-API-Key": settings.X_API_Key}
+
+    try:
+        seen_ids: set[str] = set()
+        collected: list[RealEstateListingRecord] = []
+
+        for page in range(1, MAX_LISTING_PAGES + 1):
+            list_url = f"{base_url}/listings"
+            page_resp = http_client.get(
+                list_url,
+                params={"page": page},
+                headers=headers,
+            )
+            hrefs = parse_listing_links_html(page_resp.text)
+            if not hrefs:
                 break
 
-            for card in cards:
-                detail_link = card.select_one("a[href^='/listings/']")
-                if detail_link is None:
+            new_in_page = 0
+            for href in hrefs:
+                lid = href.rstrip("/").split("/")[-1].strip()
+                if not lid or lid in seen_ids:
                     continue
+                seen_ids.add(lid)
+                new_in_page += 1
 
-                detail_url = urljoin(
-                    settings.service_realestate,
-                    detail_link["href"],
-                )
+                detail_url = urljoin(f"{base_url}/", href.lstrip("/"))
+                detail_resp = http_client.get(detail_url, headers=headers)
+                record = parse_listing_detail_html(detail_resp.text, listing_id=lid)
+                if record.listing_id not in seen_ids or record.listing_id == lid:
+                    seen_ids.add(record.listing_id)
+                    if all(x.listing_id != record.listing_id for x in collected):
+                        collected.append(record)
+                time.sleep(DETAIL_FETCH_DELAY_SEC)
 
-                detail_response = httpx.get(
-                    detail_url,
-                    headers=headers,
-                    timeout=settings.api_timeout,
-                )
+            if new_in_page == 0 or not has_next_page_html(page_resp.text, page + 1):
+                break
 
-                if detail_response.status_code == 409:
-                    raise RuntimeError(
-                        "Real Estate API rate limit: รออย่างน้อย 1 นาทีแล้วลองใหม่"
-                    )
+        if not collected:
+            raise ValueError("ไม่พบรายการประกาศห้องเช่าจากหน้าเว็บไซต์ต้นทาง")
 
-                detail_response.raise_for_status()
-
-                detail = BeautifulSoup(
-                    detail_response.text,
-                    "html.parser",
-                )
-
-                properties = {}
-
-                for row in detail.select("table.spec tr"):
-                    cells = row.find_all(["th", "td"])
-
-                    if len(cells) >= 2:
-                        label = cells[0].get_text(" ", strip=True).rstrip(":")
-                        value = cells[1].get_text(" ", strip=True)
-                        properties[label] = value
-
-                listing_id = detail_link["href"].rstrip("/").split("/")[-1]
-
-                coordinate_link = detail.select_one(
-                    ".map a, a[href*='google.com/maps']"
-                )
-
-                latitude = None
-                longitude = None
-
-                if coordinate_link:
-                    href = coordinate_link.get("href", "")
-                    coordinates = re.search(
-                        r"[?&]q=([0-9.-]+),([0-9.-]+)",
-                        href,
-                    )
-
-                    if coordinates:
-                        latitude = coordinates.group(1)
-                        longitude = coordinates.group(2)
-
-                map_frame = detail.select_one("div.map iframe")
-                map_url = map_frame["src"] if map_frame else None
-
-                all_listings.append({
-                    "id": listing_id,
-                    "title": (
-                        detail.select_one("h1").get_text(" ", strip=True)
-                        if detail.select_one("h1")
-                        else None
-                    ),
-                    "rent": properties.get("ค่าเช่า"),
-                    "area": properties.get("พื้นที่ใช้สอย"),
-                    "floor": properties.get("จำนวนชั้น"),
-                    "width": properties.get("หน้ากว้าง"),
-                    "parking": properties.get("ที่จอดรถ"),
-                    "available_from": properties.get("ว่างตั้งแต่"),
-                    "address": properties.get("ที่ตั้ง"),
-                    "latitude": latitude,
-                    "longitude": longitude,
-                    "map_url": map_url,
-                })
-
-                time.sleep(0.2)
-
-
-        cache.set(cache_key, all_listings, timeout=15 * 60)
-
-        Realestate_model.objects.update_or_create(
-            pk=1,
-            defaults={"data": all_listings}
+        saved_response = _save_listings_to_db(collected)
+        cache.set(
+            REALESTATE_LISTINGS_CACHE_KEY,
+            saved_response,
+            timeout=REALESTATE_LISTINGS_CACHE_TIMEOUT,
         )
+        return saved_response, "api"
 
-        return all_listings, "api"
-    except Exception as exc:
-        logger.warning(f"ไม่สามารถดึงข้อมูล Real Estate สดได้: {exc} กำลังลองดึงข้อมูลสำรองจาก DB")
-        # 3. Fallback: ค้นหาแถวสำรองใน Database
-        record = Realestate_model.objects.filter(pk=1).first()
-        
-        # ถ้ามีข้อมูลสำรอง และไม่ใช่ลิสต์ว่าง
-        if record and record.data:
-            # เก็บเข้า cache สั้นๆ (เช่น 1 นาที) เพื่อไม่ให้ทุก request วิ่งมากวน DB และ API ซ้ำๆ ในช่วงที่ติด Rate limit
-            cache.set(cache_key, record.data, timeout=60)
-            return record.data, "database"
-        # ถ้าใน DB ก็ไม่มีข้อมูลสำรองเลย (เช่น รันระบบครั้งแรกสุด) ให้ Raise Error ออกไป
-        raise RuntimeError("ไม่สามารถดึงข้อมูลสดได้ และไม่มีข้อมูลสำรองในฐานข้อมูล") from exc
+    except (RuntimeError, ValidationError, ValueError) as exc:
+        if isinstance(exc, ValidationError):
+            raw_msg = f"ข้อมูลประกาศไม่ผ่านเกณฑ์ตรวจสอบ ({exc.error_count()} จุด)"
+        else:
+            raw_msg = str(exc)
+        safe_reason = _sanitize_error(raw_msg)
+        logger.warning(
+            "ไม่สามารถดึงประกาศ Real Estate สดได้ (%s): กำลังตรวจสอบข้อมูลสำรองในฐานข้อมูล",
+            safe_reason,
+        )
+        warning_msg = (
+            f"ดึงข้อมูลประกาศสดจาก API ไม่สำเร็จ ({safe_reason}) — แสดงข้อมูลสำรองล่าสุดจากฐานข้อมูล"
+        )
+        fallback = _load_listings_from_db(upstream_warning=warning_msg)
+        if fallback is not None:
+            cache.set(
+                REALESTATE_LISTINGS_CACHE_KEY,
+                fallback,
+                timeout=REALESTATE_DB_FALLBACK_CACHE_TIMEOUT,
+            )
+            return fallback, "database"
+
+        raise RuntimeError(
+            f"ไม่สามารถดึงข้อมูลประกาศ Real Estate ได้ ({safe_reason}) และยังไม่มีข้อมูลสำรองในฐานข้อมูล"
+        ) from exc
+
+
+def getChallenge(force_refresh: bool = False) -> dict:
+    """Backward-compatible helper คืน dict ของโจทย์"""
+    challenge, _ = get_realestate_challenge(force_refresh=force_refresh)
+    return challenge.model_dump()
+
+
+def getData(force_refresh: bool = False) -> tuple[list[dict], str]:
+    """Backward-compatible helper คืน list[dict] สำหรับหน้าเว็บ"""
+    resp, source = get_realestate_listings(force_refresh=force_refresh)
+    return [item.to_template_dict() for item in resp.listings], source

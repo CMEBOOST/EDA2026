@@ -90,3 +90,125 @@ class VillagesReportResponse(BaseModel):
     data_quality: VillageDataQuality
     synced_at: datetime | None = None
     upstream_warning: str | None = None
+
+
+# ==========================================
+# Schemas สำหรับข้อมูลห้องเช่า (realestate)
+# ==========================================
+class RealEstateChallenge(BaseModel):
+    title: str | None = None
+    brief: List[str] = Field(default_factory=list)
+    sections: dict[str, List[str]] = Field(default_factory=dict)
+    deliverables: List[str] = Field(default_factory=list)
+    criteria: List[str] = Field(default_factory=list)
+    data_requirements: List[str] = Field(default_factory=list)
+    synced_at: datetime | None = None
+    upstream_warning: str | None = None
+
+
+class RealEstateListingRecord(BaseModel):
+    listing_id: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    rent_baht: float = Field(gt=0)
+    area_sqm: float = Field(gt=0)
+    floors: int | None = Field(default=None, ge=1)
+    width_m: float | None = Field(default=None, gt=0)
+    parking_slots: int = Field(default=0, ge=0)
+    parking_text: str = Field(default="ไม่มี", min_length=1)
+    available_from: str | None = None
+    address: str = Field(min_length=1)
+    latitude: float = Field(ge=5.0, le=21.0)
+    longitude: float = Field(ge=97.0, le=106.0)
+    map_url: str | None = None
+
+    def to_template_dict(self) -> dict:
+        area_str = (
+            f"{int(self.area_sqm)} ตร.ม."
+            if float(self.area_sqm).is_integer()
+            else f"{self.area_sqm:g} ตร.ม."
+        )
+        width_str = (
+            f"{self.width_m:.1f} ม."
+            if self.width_m is not None
+            else "-"
+        )
+        return {
+            "id": self.listing_id,
+            "listing_id": self.listing_id,
+            "title": self.title,
+            "rent": f"฿{self.rent_baht:,.0f} / เดือน",
+            "rent_baht": self.rent_baht,
+            "area": area_str,
+            "area_sqm": self.area_sqm,
+            "floor": f"{self.floors} ชั้น" if self.floors is not None else "-",
+            "floors": self.floors,
+            "width": width_str,
+            "width_m": self.width_m,
+            "parking": self.parking_text,
+            "parking_slots": self.parking_slots,
+            "available_from": self.available_from,
+            "address": self.address,
+            "latitude": self.latitude,
+            "longitude": self.longitude,
+            "map_url": self.map_url,
+        }
+
+
+class RealEstateListingsResponse(BaseModel):
+    listings: List[RealEstateListingRecord] = Field(default_factory=list)
+    synced_at: datetime | None = None
+    upstream_warning: str | None = None
+
+
+# ==========================================
+# Schemas สำหรับข้อมูลระบบขายหน้าร้าน (pos)
+# ==========================================
+class PosStoreRecord(BaseModel):
+    store_code: str = Field(min_length=1)
+    store_name: str = Field(min_length=1)
+    store_type: str = Field(min_length=1)
+    province_code: str = Field(min_length=1)
+    size_sqm: float = Field(ge=0)
+    open_date: str = Field(min_length=1)
+    registry_branch_no: str | None = None
+
+
+class PosProductRecord(BaseModel):
+    sku: str = Field(min_length=1)
+    product_name: str = Field(min_length=1)
+    category: str = Field(min_length=1)
+    unit_price: float = Field(ge=0)
+    unit_cost: float = Field(ge=0)
+
+
+class PosCustomerRecord(BaseModel):
+    customer_id: str = Field(min_length=1)
+    gender: str = Field(min_length=1)
+    birth_year: int = Field(ge=1900, le=2100)
+    province_code: str = Field(min_length=1)
+    signup_date: str = Field(min_length=1)
+    member_tier: str = Field(min_length=1)
+    monthly_income: float = Field(ge=0)
+    village_code: str | None = None
+
+
+class PosTransactionRecord(BaseModel):
+    txn_id: int = Field(ge=1)
+    txn_time: datetime
+    store_code: str = Field(min_length=1)
+    customer_id: str | None = None
+    channel: str = Field(min_length=1)
+    payment_method: str = Field(min_length=1)
+    basket_size: int = Field(ge=0)
+    total_amount: float = Field(ge=0)
+
+
+class PosUbonReportResponse(BaseModel):
+    province_code: str = "34"
+    year: int = 2025
+    stores: List[PosStoreRecord] = Field(default_factory=list)
+    products: List[PosProductRecord] = Field(default_factory=list)
+    customers: List[PosCustomerRecord] = Field(default_factory=list)
+    transactions: List[PosTransactionRecord] = Field(default_factory=list)
+    synced_at: datetime | None = None
+    upstream_warning: str | None = None

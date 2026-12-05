@@ -24,6 +24,7 @@ urlpatterns = [
     path('', include("apps.realestate.urls")),
     path('labor/', include("apps.labor.urls")),
     path('villages/', include("apps.villages.urls")),
+    path('pos/', include("apps.pos.urls")),
 ]
 
 if settings.DEBUG:
