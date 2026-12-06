@@ -289,3 +289,86 @@ class WeatherUbonReportResponse(BaseModel):
     data_quality: WeatherDataQuality = Field(default_factory=WeatherDataQuality)
     synced_at: datetime | None = None
     upstream_warning: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Traffic (sim-traffic) — จุดตรวจวัดจราจร (GeoJSON) และปริมาณรถรายชั่วโมง
+# ---------------------------------------------------------------------------
+TRAFFIC_MEASURE_FIELDS = (
+    "car_count",
+    "motorcycle_count",
+    "heavy_vehicle_count",
+    "avg_speed_kmh",
+)
+
+
+class TrafficSensorRecord(BaseModel):
+    sensor_id: str = Field(min_length=1)
+    road_name_th: str = Field(min_length=1)
+    road_class: str = Field(min_length=1)
+    direction_th: str = Field(min_length=1)
+    province_name_th: str = Field(min_length=1)
+    lanes: int = Field(ge=1)
+    sensor_type: str = Field(min_length=1)
+    speed_limit_kmh: float | None = None
+    installed_date: date
+    removed_date: date | None = None
+    latitude: float = Field(ge=5.0, le=21.0)
+    longitude: float = Field(ge=97.0, le=106.0)
+
+
+class TrafficReadingRecord(BaseModel):
+    sensor_id: str = Field(min_length=1)
+    period_start: datetime
+    period_end: datetime
+    car_count: int | None = None
+    motorcycle_count: int | None = None
+    heavy_vehicle_count: int | None = None
+    avg_speed_kmh: float | None = None
+
+    @property
+    def total_vehicles(self) -> int | None:
+        if (
+            self.car_count is None
+            or self.motorcycle_count is None
+            or self.heavy_vehicle_count is None
+        ):
+            return None
+        return self.car_count + self.motorcycle_count + self.heavy_vehicle_count
+
+
+class TrafficIssue(BaseModel):
+    sensor_id: str
+    period_label: str | None = None
+    issue_type: Literal[
+        "missing_hours_month",
+        "duplicate_hour",
+        "out_of_requested_range",
+        "out_of_range",
+    ]
+    field: str | None = None
+    count: int = 1
+    detail: str
+
+
+class TrafficSensorQuality(BaseModel):
+    sensor_id: str
+    expected_hours: int = Field(ge=0)
+    received_hours: int = Field(ge=0)
+    missing_hours: int = Field(ge=0)
+    out_of_range_count: int = Field(ge=0)
+
+
+class TrafficDataQuality(BaseModel):
+    sensors: List[TrafficSensorQuality] = Field(default_factory=list)
+    issues: List[TrafficIssue] = Field(default_factory=list)
+
+
+class TrafficUbonReportResponse(BaseModel):
+    province: str = "อุบลราชธานี"
+    year: int = 2025
+    sensors: List[TrafficSensorRecord] = Field(default_factory=list)
+    readings: List[TrafficReadingRecord] = Field(default_factory=list)
+    data_quality: TrafficDataQuality = Field(default_factory=TrafficDataQuality)
+    synced_at: datetime | None = None
+    upstream_warning: str | None = None

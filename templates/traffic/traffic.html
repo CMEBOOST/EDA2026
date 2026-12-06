@@ -1,0 +1,1041 @@
+{% extends "base.html" %}
+
+{% block title %}ปริมาณจราจรและความเร็วรายชั่วโมง - จ.อุบลราชธานี{% endblock %}
+
+{% block content %}
+<!-- Leaflet CSS -->
+<link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+/>
+
+<style>
+    .leaflet-container {
+        position: relative;
+        z-index: 0;
+        isolation: isolate;
+        font-family: inherit;
+    }
+</style>
+
+<div class="space-y-8">
+    <!-- 1. แถบสถานะแหล่งข้อมูล เวลาซิงค์ และปุ่มรีเฟรช -->
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+            {% if data_from == "api" %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
+                <span class="w-2 h-2 mr-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                แหล่งข้อมูล: สดจาก API (OAuth2 Live Sync)
+            </span>
+            {% elif data_from == "cache" %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">
+                <span class="w-2 h-2 mr-1.5 rounded-full bg-blue-500"></span>
+                แหล่งข้อมูล: แคช (Cache)
+            </span>
+            {% elif data_from == "database" %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-indigo-100 text-indigo-800">
+                <span class="w-2 h-2 mr-1.5 rounded-full bg-indigo-500"></span>
+                แหล่งข้อมูล: ฐานข้อมูลในเครื่อง (SQLite)
+            </span>
+            {% else %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-rose-100 text-rose-800">
+                <span class="w-2 h-2 mr-1.5 rounded-full bg-rose-500"></span>
+                สถานะ: ดึงข้อมูลไม่สำเร็จ (Error)
+            </span>
+            {% endif %}
+
+            {% if report and report.synced_at %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-700">
+                ซิงค์ล่าสุด: {{ report.synced_at|date:"d/m/Y H:i:s" }} UTC
+            </span>
+            {% endif %}
+
+            {% if stats %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-800">
+                ปี {{ report.year }} · {{ stats.sensor_count }} เซนเซอร์ · {{ stats.reading_count }} / {{ stats.expected_hours_total }} ชั่วโมง
+            </span>
+            {% endif %}
+        </div>
+
+        <a
+            href="{% url 'traffic' %}?refresh=1"
+            class="inline-flex items-center rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 transition"
+        >
+            ↻ ซิงค์ข้อมูลใหม่จาก Traffic API
+        </a>
+    </div>
+
+    <!-- Header & Breadcrumb -->
+    <div>
+        <nav class="mb-2 flex items-center space-x-2 text-sm text-slate-500">
+            <a href="/" class="hover:text-blue-600">หน้าหลัก</a>
+            <span>/</span>
+            <span class="text-slate-800 font-medium">ปริมาณจราจร (Traffic Service)</span>
+        </nav>
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div>
+                <h1 class="text-2xl lg:text-3xl font-bold text-slate-900 tracking-tight">
+                    ข้อมูลปริมาณจราจร สัดส่วนยานพาหนะ และชั่วโมงเร่งด่วน (จ.อุบลราชธานี)
+                </h1>
+                <p class="mt-1 text-sm text-slate-600">
+                    สำรวจกระแสรถผ่านจุดตรวจวัดบน ถ.มิตรภาพ (ขาเข้า–ขาออกเมือง) ตลอดปี 2025 เพื่อประเมินการมองเห็นหน้าร้าน ช่วงเวลาแวะซื้อสินค้า และความต้องการที่จอดรถยนต์
+                </p>
+            </div>
+            {% if stats %}
+            <div class="flex items-center space-x-2">
+                <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-900">
+                    <span class="w-2 h-2 mr-1.5 rounded-full bg-amber-500"></span>
+                    ถ.มิตรภาพ · {{ stats.sensor_count }} ทิศทาง
+                </span>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- กล่องแจ้งเตือน Error -->
+    {% if error_message %}
+    <div class="rounded-2xl border border-rose-200 bg-rose-50 p-6 shadow-sm">
+        <div class="flex items-start space-x-3">
+            <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-600 text-white font-bold text-sm">
+                !
+            </div>
+            <div class="space-y-2">
+                <h2 class="text-base font-bold text-rose-900">ไม่สามารถแสดงข้อมูลจราจรได้ในขณะนี้</h2>
+                <p class="text-sm text-rose-800 leading-relaxed">{{ error_message }}</p>
+                <div class="pt-1">
+                    <a
+                        href="{% url 'traffic' %}?refresh=1"
+                        class="inline-flex items-center rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 transition"
+                    >
+                        ลองซิงค์ข้อมูลใหม่อีกครั้ง
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    {% if report and stats %}
+    {% if report.upstream_warning %}
+    <div class="rounded-2xl border border-amber-300 bg-amber-50 p-4 shadow-sm">
+        <div class="flex items-start space-x-3">
+            <span class="text-amber-600 font-bold text-base">⚠️</span>
+            <div class="text-xs sm:text-sm text-amber-900 leading-relaxed">
+                <span class="font-bold">แจ้งเตือนแหล่งข้อมูลต้นทาง:</span>
+                {{ report.upstream_warning }}
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- 2. การ์ดบริบท Layer 2 + Quick Stats 4 ช่อง -->
+    <div class="rounded-2xl border border-amber-200/80 bg-gradient-to-r from-amber-50/80 to-orange-50/40 p-5 shadow-sm">
+        <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            <div class="space-y-1">
+                <div class="inline-flex items-center space-x-2">
+                    <span class="px-2.5 py-0.5 rounded-md text-xs font-bold bg-amber-700 text-white">Layer 2: Mobility &amp; Storefront Accessibility</span>
+                    <span class="text-xs font-semibold text-amber-950">ข้อมูลจราจรเสริมการวางแผนทำเลและที่จอดรถ (ไม่ปนในสูตรคะแนนหลัก)</span>
+                </div>
+                <p class="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                    เซนเซอร์ทั้ง {{ stats.sensor_count }} จุดตั้งอยู่บน <strong>ถ.มิตรภาพ</strong> (โซนวารินชำราบ–เข้าเมือง) ช่วยชี้ชัดสัดส่วนผู้ใช้รถยนต์นั่งส่วนบุคคล ช่วงชั่วโมงเร่งด่วนที่ลูกค้าแวะซื้ออาหารพรีเมียมก่อนกลับบ้าน และความหนาแน่นวันทำงานเทียบวันหยุดสุดสัปดาห์
+                </p>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 shrink-0 text-xs bg-white/90 rounded-xl p-3 border border-amber-100">
+                <div>
+                    <span class="text-slate-400 block">พิกัดต้นทาง</span>
+                    <span class="font-semibold text-slate-800 font-mono">GeoJSON [lon, lat]</span>
+                </div>
+                <div>
+                    <span class="text-slate-400 block">เวลาอ้างอิง</span>
+                    <span class="font-semibold text-indigo-700 font-mono">period_start (+07:00)</span>
+                </div>
+                <div class="col-span-2 sm:col-span-1">
+                    <span class="text-slate-400 block">การยืนยันตัวตน</span>
+                    <span class="font-semibold text-emerald-700 font-mono">OAuth2 Bearer</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Quick Stats 4 Cards -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">ปริมาณรถสะสมรวมทั้งปี ({{ stats.sensor_count }} ฝั่ง)</p>
+            <div class="mt-2 flex items-baseline space-x-2">
+                <span class="text-2xl font-extrabold text-slate-900">{% if stats.total_vehicles is not None %}{{ stats.total_vehicles|floatformat:0 }}{% else %}-{% endif %}</span>
+                <span class="text-xs text-slate-500 font-medium">คัน</span>
+            </div>
+            <p class="mt-1 text-xs text-slate-500">
+                เฉลี่ยผ่านเส้นทาง <span class="font-semibold text-indigo-700">{% if stats.corridor_aadt is not None %}{{ stats.corridor_aadt|floatformat:0 }}{% else %}-{% endif %}</span> คัน/วัน (รวมสองทิศทาง)
+            </p>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">สัดส่วนรถยนต์นั่งส่วนบุคคล</p>
+            <div class="mt-2 flex items-baseline space-x-2">
+                <span class="text-2xl font-extrabold text-blue-600">{% if stats.car_share_pct is not None %}{{ stats.car_share_pct|floatformat:1 }}%{% else %}-{% endif %}</span>
+                <span class="text-xs text-slate-500">ของรถทั้งหมด</span>
+            </div>
+            <p class="mt-1 text-xs text-slate-500">
+                รถยนต์ {% if stats.total_cars is not None %}{{ stats.total_cars|floatformat:0 }}{% else %}-{% endif %} · จยย. {% if stats.total_motorcycles is not None %}{{ stats.total_motorcycles|floatformat:0 }}{% else %}-{% endif %} คัน
+            </p>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">ชั่วโมงเร่งด่วนสูงสุด &amp; ความเร็วเฉลี่ย</p>
+            <div class="mt-2 flex items-baseline space-x-2">
+                <span class="text-xl font-extrabold text-amber-600">{{ stats.peak_hour_label }}</span>
+            </div>
+            <p class="mt-1 text-xs text-slate-500">
+                ความเร็วเฉลี่ย <span class="font-semibold text-slate-800">{% if stats.avg_speed_kmh is not None %}{{ stats.avg_speed_kmh|floatformat:1 }} กม./ชม.{% else %}-{% endif %}</span> (ช้าสุด {% if stats.min_speed_kmh is not None %}{{ stats.min_speed_kmh|floatformat:1 }}{% else %}-{% endif %} กม./ชม.)
+            </p>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">ความสมบูรณ์ข้อมูลรายชั่วโมง</p>
+            <div class="mt-2 flex items-baseline space-x-2">
+                <span class="text-2xl font-extrabold text-emerald-600">{{ stats.completeness_pct|floatformat:1 }}%</span>
+                <span class="text-xs text-slate-500">({{ stats.reading_count }} / {{ stats.expected_hours_total }})</span>
+            </div>
+            <p class="mt-1 text-xs text-slate-500">
+                ชั่วโมงที่ขาดหายรวม <span class="font-semibold text-amber-700">{{ stats.missing_hours_total }}</span> ชม. · ค่าผิดปกติ {{ stats.out_of_range_total }} จุด
+            </p>
+        </div>
+    </div>
+
+    <!-- 3. แผนที่จุดตรวจวัดจราจร Leaflet + ตารางเปรียบเทียบขาเข้า vs ขาออกเมือง -->
+    <div id="traffic-map-section" class="grid grid-cols-1 xl:grid-cols-12 gap-6">
+        <div class="xl:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col">
+            <div class="mb-3 flex items-center justify-between">
+                <div>
+                    <h2 class="text-base font-bold text-slate-900">1. แผนที่จุดตรวจวัดจราจร ({{ stats.sensor_count }} ทิศทาง)</h2>
+                    <p class="text-xs text-slate-500 mt-0.5">แปลงพิกัดจาก GeoJSON <span class="font-mono">[lon, lat]</span> เป็น <span class="font-mono">(lat, lon)</span></p>
+                </div>
+                <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-blue-100 text-blue-800">
+                    Loop Sensor · Urban
+                </span>
+            </div>
+            <div id="traffic-map" class="w-full h-80 xl:h-full min-h-[300px] rounded-xl border border-slate-200 overflow-hidden"></div>
+        </div>
+
+        <div class="xl:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <div class="mb-4">
+                <h2 class="text-base font-bold text-slate-900">2. เปรียบเทียบกระแสจราจรขาเข้าเมือง vs ขาออกเมือง (ปี {{ report.year }})</h2>
+                <p class="text-xs text-slate-500 mt-0.5">
+                    คลิกปุ่มด้านขวาเพื่อซูมดูตำแหน่งเซนเซอร์บนแผนที่และสลับกราฟวิเคราะห์เฉพาะทิศทางนั้น
+                </p>
+            </div>
+
+            <div class="overflow-x-auto rounded-xl border border-slate-200">
+                <table class="w-full text-left border-collapse text-xs sm:text-sm">
+                    <thead>
+                        <tr class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
+                            <th class="p-3">เซนเซอร์ / ทิศทาง</th>
+                            <th class="p-3 text-right">เฉลี่ยต่อวัน (AADT)</th>
+                            <th class="p-3 text-right">สัดส่วนรถยนต์นั่ง</th>
+                            <th class="p-3 text-right">ความเร็วเฉลี่ย (ต่ำสุด)</th>
+                            <th class="p-3 text-right">ชั่วโมงครบ</th>
+                            <th class="p-3 text-center">แผนที่ / กราฟ</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                        {% for s in sensors_summary %}
+                        <tr class="hover:bg-slate-50 transition">
+                            <td class="p-3">
+                                <div class="flex items-center gap-1.5 flex-wrap">
+                                    <span class="font-mono font-bold text-slate-900">{{ s.sensor_id }}</span>
+                                    <span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold {% if 'ขาเข้า' in s.direction_th %}bg-blue-100 text-blue-800{% else %}bg-amber-100 text-amber-900{% endif %}">
+                                        {{ s.direction_th }}
+                                    </span>
+                                </div>
+                                <span class="text-[11px] text-slate-400 block mt-0.5">
+                                    {{ s.road_name_th }} · {{ s.lanes }} ช่องทาง{% if s.speed_limit_kmh is not None %} · จำกัด {{ s.speed_limit_kmh|floatformat:0 }} กม./ชม.{% endif %}
+                                </span>
+                            </td>
+                            <td class="p-3 text-right font-mono">
+                                {% if s.aadt is not None %}
+                                <span class="font-bold text-slate-900">{{ s.aadt|floatformat:0 }} คัน/วัน</span>
+                                {% else %}-{% endif %}
+                                <span class="block text-[11px] text-slate-400">สะสม {% if s.total_vehicles is not None %}{{ s.total_vehicles|floatformat:0 }}{% else %}-{% endif %} คัน</span>
+                            </td>
+                            <td class="p-3 text-right font-mono">
+                                {% if s.car_share_pct is not None %}
+                                <span class="font-bold text-blue-700">{{ s.car_share_pct|floatformat:1 }}%</span>
+                                {% else %}-{% endif %}
+                                <span class="block text-[11px] text-slate-400">{% if s.car_count is not None %}{{ s.car_count|floatformat:0 }} คัน{% else %}-{% endif %}</span>
+                            </td>
+                            <td class="p-3 text-right font-mono text-slate-700">
+                                {% if s.avg_speed_kmh is not None %}
+                                <span class="font-semibold text-emerald-700">{{ s.avg_speed_kmh|floatformat:1 }}</span>
+                                <span class="text-slate-400 text-xs">({{ s.min_speed_kmh|floatformat:1 }})</span>
+                                {% else %}-{% endif %}
+                                <span class="block text-[11px] text-slate-400">กม./ชม.</span>
+                            </td>
+                            <td class="p-3 text-right font-mono text-slate-700">
+                                {{ s.received_hours }} / {{ s.expected_hours }}
+                                <span class="block text-[11px] text-amber-700">ขาด {{ s.missing_hours }} ชม.</span>
+                            </td>
+                            <td class="p-3 text-center">
+                                <button
+                                    type="button"
+                                    data-focus-sensor="{{ s.sensor_id }}"
+                                    class="inline-flex items-center rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100 transition"
+                                >
+                                    ดูหมุด &amp; กราฟ
+                                </button>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- 4. โซนกราฟสำรวจข้อมูล EDA 4 มุมมอง (Grid 2x2 พร้อมปุ่มสลับทิศทาง) -->
+    <div class="space-y-4">
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+                <h2 class="text-base font-bold text-slate-900">3. กราฟวิเคราะห์จังหวะการเดินทาง ชั่วโมงเร่งด่วน และสัดส่วนประเภทรถ</h2>
+                <p class="text-xs text-slate-500 mt-0.5">สลับดูปริมาณรถรวมทั้งสองฝั่งของ ถ.มิตรภาพ หรือแยกดูเฉพาะขาเข้าเมือง / ขาออกเมือง</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+                <button
+                    type="button"
+                    data-scope="ALL"
+                    class="scope-btn rounded-lg px-3 py-1.5 text-xs font-semibold bg-slate-900 text-white shadow-sm transition"
+                >
+                    รวมสองทิศทาง ({{ stats.sensor_count }} เซนเซอร์)
+                </button>
+                {% for s in sensors_summary %}
+                <button
+                    type="button"
+                    data-scope="{{ s.sensor_id }}"
+                    class="scope-btn rounded-lg px-3 py-1.5 text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition"
+                >
+                    {{ s.sensor_id }} ({{ s.direction_th }})
+                </button>
+                {% endfor %}
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <!-- Chart 1: Hourly Profile -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                <div class="mb-3">
+                    <h3 class="text-base font-bold text-slate-900">3.1 ปริมาณรถเฉลี่ยและความเร็วเฉลี่ยรายชั่วโมง (00:00–23:00 น.)</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">อ้างอิงเวลาเริ่มนับ (<span class="font-mono">period_start</span> เวลาไทย) เพื่อเทียบกับชั่วโมงขายดีของร้าน</p>
+                </div>
+                <div class="h-72">
+                    <canvas id="hourlyTrafficChart"></canvas>
+                </div>
+            </div>
+
+            <!-- Chart 2: Day of Week Profile -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                <div class="mb-3">
+                    <h3 class="text-base font-bold text-slate-900">3.2 ปริมาณรถเฉลี่ยต่อวันแยกตามวันในสัปดาห์ (จันทร์–อาทิตย์)</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">เปรียบเทียบกระแสการเดินทางวันทำงานกับวันหยุดสุดสัปดาห์เพื่อวางแผนพนักงานหน้าร้าน</p>
+                </div>
+                <div class="h-72">
+                    <canvas id="weekdayTrafficChart"></canvas>
+                </div>
+            </div>
+
+            <!-- Chart 3: Monthly Trend -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                <div class="mb-3">
+                    <h3 class="text-base font-bold text-slate-900">3.3 ปริมาณรถสะสมและความเร็วเฉลี่ยรายเดือน (ม.ค.–ธ.ค. {{ report.year }})</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">ติดตามความสม่ำเสมอของปริมาณรถผ่านทำเลตลอดทั้ง 12 เดือน</p>
+                </div>
+                <div class="h-72">
+                    <canvas id="monthlyTrafficChart"></canvas>
+                </div>
+            </div>
+
+            <!-- Chart 4: Vehicle Mix Stacked/Grouped Bar -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                <div class="mb-3">
+                    <h3 class="text-base font-bold text-slate-900">3.4 โครงสร้างประเภทยานพาหนะรวมทั้งปี (ขาเข้า vs ขาออกเมือง)</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">สัดส่วนรถยนต์นั่งที่สูงบ่งชี้ความสำคัญของช่องจอดรถหน้าร้านสำหรับลูกค้ากำลังซื้อสูง</p>
+                </div>
+                <div class="h-72">
+                    <canvas id="vehicleMixChart"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 5. รายงานคุณภาพข้อมูลและการจัดการเวลาข้ามเที่ยงคืน (Data Quality Report) -->
+    <div class="bg-white rounded-2xl border border-amber-200 p-6 shadow-sm space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+                <h2 class="text-lg font-bold text-slate-900">
+                    4. รายงานปัญหาคุณภาพข้อมูลและการจัดการ (Data Quality Report)
+                </h2>
+                <p class="text-xs text-slate-500 mt-0.5">
+                    สรุปความผิดปกติจากต้นทาง <span class="font-mono">sim-traffic</span> และการแปลงโครงสร้างข้อมูลก่อนนำไปวิเคราะห์
+                </p>
+            </div>
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-900">
+                ชั่วโมงขาดหาย {{ stats.missing_hours_total }} ชม. · ค่าผิดช่วง {{ stats.out_of_range_total }} จุด
+            </span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs sm:text-sm">
+            <div class="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-1.5">
+                <div class="font-bold text-slate-900">1) พิกัด GeoJSON เรียง [lon, lat]</div>
+                <p class="text-slate-600 leading-relaxed">
+                    <span class="font-mono">/api/sensors</span> ส่งพิกัดในรูปแบบ <span class="font-mono">[longitude, latitude]</span> ระบบสลับเป็น <span class="font-mono">(latitude, longitude)</span> และตรวจขอบเขตพิกัดประเทศไทยด้วย Pydantic ทันที
+                </p>
+            </div>
+            <div class="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-1.5">
+                <div class="font-bold text-slate-900">2) <span class="font-mono">period_end</span> ข้ามเที่ยงคืน (00:00)</div>
+                <p class="text-slate-600 leading-relaxed">
+                    ชั่วโมงสุดท้ายของวัน (<span class="font-mono">23:00–24:00</span>) ถูกส่งมาเป็นเวลา <span class="font-mono">00:00</span> ของวันถัดไป ระบบจึงคำนวณ <span class="font-mono">period_start = period_end - 1 ชม.</span> เพื่อไม่ให้ข้อมูลสิ้นเดือนตกหล่น
+                </p>
+            </div>
+            <div class="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-1.5">
+                <div class="font-bold text-slate-900">3) ชั่วโมงที่ขาดหาย ({{ stats.missing_hours_total }} ชั่วโมง)</div>
+                <p class="text-slate-600 leading-relaxed">
+                    บางชั่วโมงเซนเซอร์ไม่ส่งข้อมูลกลับมา ระบบบันทึกสรุปชั่วโมงที่หายรายเดือนใน <span class="font-mono">TrafficSyncMeta.quality</span> โดย<strong>ไม่เติมเลข 0 ปลอม</strong>ลงในตัวหารค่าเฉลี่ย
+                </p>
+            </div>
+        </div>
+
+        {% if quality_issues %}
+        <details class="group rounded-xl border border-slate-200 bg-white">
+            <summary class="cursor-pointer select-none px-4 py-3 text-xs sm:text-sm font-semibold text-slate-800 flex items-center justify-between hover:bg-slate-50 rounded-xl">
+                <span>คลิกเพื่อดูสรุปชั่วโมงที่ขาดหายและรายการตรวจสอบคุณภาพข้อมูล ({{ quality_issues|length }} รายการ)</span>
+                <span class="text-slate-400 group-open:rotate-180 transition-transform">▼</span>
+            </summary>
+            <div class="px-4 pb-4 pt-2 max-h-72 overflow-y-auto border-t border-slate-100">
+                <table class="w-full text-left border-collapse text-xs">
+                    <thead>
+                        <tr class="text-slate-500 border-b border-slate-200">
+                            <th class="py-2 pr-3">เซนเซอร์</th>
+                            <th class="py-2 px-3">ทิศทาง</th>
+                            <th class="py-2 px-3">งวดเวลา</th>
+                            <th class="py-2 px-3">ประเภท</th>
+                            <th class="py-2 pl-3">รายละเอียด</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                        {% for item in quality_issues %}
+                        <tr>
+                            <td class="py-2 pr-3 font-mono font-bold text-slate-800">{{ item.sensor_id }}</td>
+                            <td class="py-2 px-3 text-slate-700">{{ item.direction_th }}</td>
+                            <td class="py-2 px-3 font-mono text-slate-700">{{ item.period_label }}</td>
+                            <td class="py-2 px-3">
+                                <span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-100 text-amber-800">
+                                    {{ item.issue_label }}
+                                </span>
+                            </td>
+                            <td class="py-2 pl-3 text-slate-600">{{ item.detail }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </details>
+        {% endif %}
+    </div>
+
+    <!-- 6. ตารางสรุปปริมาณจราจรรายวันต่อเซนเซอร์ (กรอง + เรียงลำดับ + แบ่งหน้า) -->
+    <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-5">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+                <h2 class="text-lg font-bold text-slate-900">5. ตารางสรุปปริมาณจราจรรายวันแยกรายเซนเซอร์</h2>
+                <p class="text-xs text-slate-500 mt-0.5">
+                    สรุปจากข้อมูลรายชั่วโมงเป็นรายวันเพื่อการสำรวจที่รวดเร็ว กรองตามเซนเซอร์ เดือน หรือวันที่มีชั่วโมงขาดหายได้
+                </p>
+            </div>
+            <div class="text-xs text-slate-600 font-medium">
+                แสดง <span id="daily-range-label" class="font-bold text-slate-900">-</span> จาก <span id="daily-total-count" class="font-bold text-slate-900">0</span> รายการ
+            </div>
+        </div>
+
+        <!-- Filter Controls -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200/80">
+            <div class="lg:col-span-3">
+                <label for="filter-sensor" class="block text-xs font-semibold text-slate-600 mb-1">จุดตรวจวัด / ทิศทาง</label>
+                <select id="filter-sensor" class="w-full rounded-lg border-slate-300 bg-white text-xs sm:text-sm text-slate-800 focus:border-blue-500 focus:ring-blue-500">
+                    <option value="ALL">ทุกเซนเซอร์ ({{ stats.sensor_count }} จุด)</option>
+                    {% for s in sensors_summary %}
+                    <option value="{{ s.sensor_id }}">{{ s.sensor_id }} - {{ s.direction_th }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="lg:col-span-3">
+                <label for="filter-month" class="block text-xs font-semibold text-slate-600 mb-1">เดือน (ปี {{ report.year }})</label>
+                <select id="filter-month" class="w-full rounded-lg border-slate-300 bg-white text-xs sm:text-sm text-slate-800 focus:border-blue-500 focus:ring-blue-500">
+                    <option value="ALL">ทุกเดือน (ม.ค.–ธ.ค.)</option>
+                    {% for m in months_choices %}
+                    <option value="{{ m.num }}">{{ m.num }} - {{ m.label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="lg:col-span-4">
+                <label for="filter-daytype" class="block text-xs font-semibold text-slate-600 mb-1">ประเภทวัน / คุณภาพข้อมูล</label>
+                <select id="filter-daytype" class="w-full rounded-lg border-slate-300 bg-white text-xs sm:text-sm text-slate-800 focus:border-blue-500 focus:ring-blue-500">
+                    <option value="ALL">แสดงทุกวัน</option>
+                    <option value="weekday">เฉพาะวันทำงาน (จันทร์–ศุกร์)</option>
+                    <option value="weekend">เฉพาะวันหยุดสุดสัปดาห์ (เสาร์–อาทิตย์)</option>
+                    <option value="missing">เฉพาะวันที่มีชั่วโมงขาดหาย (&lt; 24 ชม.)</option>
+                </select>
+            </div>
+            <div class="lg:col-span-2 flex items-end">
+                <button
+                    id="filter-reset"
+                    type="button"
+                    class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
+                >
+                    ล้างตัวกรอง
+                </button>
+            </div>
+        </div>
+
+        <!-- Daily Summary Table -->
+        <div class="overflow-x-auto rounded-xl border border-slate-200">
+            <table class="w-full text-left border-collapse text-xs sm:text-sm">
+                <thead>
+                    <tr class="bg-slate-100/80 border-b border-slate-200 text-slate-600 font-semibold select-none">
+                        <th data-sort="obs_date" class="p-3 cursor-pointer hover:text-slate-900">วันที่ ↕</th>
+                        <th data-sort="sensor_id" class="p-3 cursor-pointer hover:text-slate-900">เซนเซอร์ / ทิศทาง ↕</th>
+                        <th data-sort="total_vehicles" class="p-3 text-right cursor-pointer hover:text-slate-900">รถรวมทั้งวัน ↕</th>
+                        <th data-sort="car_count" class="p-3 text-right cursor-pointer hover:text-slate-900">รถยนต์นั่ง ↕</th>
+                        <th data-sort="motorcycle_count" class="p-3 text-right cursor-pointer hover:text-slate-900">มอเตอร์ไซค์ ↕</th>
+                        <th data-sort="avg_speed_kmh" class="p-3 text-right cursor-pointer hover:text-slate-900">ความเร็วเฉลี่ย ↕</th>
+                        <th class="p-3 text-center">ชั่วโมงพีค</th>
+                        <th data-sort="received_hours" class="p-3 text-center cursor-pointer hover:text-slate-900">ชม.ข้อมูล ↕</th>
+                    </tr>
+                </thead>
+                <tbody id="daily-tbody" class="divide-y divide-slate-100"></tbody>
+            </table>
+        </div>
+
+        <!-- Pagination Controls -->
+        <div class="flex items-center justify-between pt-1 text-xs">
+            <span id="page-indicator" class="text-slate-500 font-medium">หน้า 1 / 1</span>
+            <div class="flex items-center space-x-2">
+                <button
+                    id="page-prev"
+                    type="button"
+                    class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                >
+                    ← ก่อนหน้า
+                </button>
+                <button
+                    id="page-next"
+                    type="button"
+                    class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                >
+                    ถัดไป →
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Safe JSON Payloads -->
+    {{ sensors_summary|json_script:"traffic-sensors-data" }}
+    {{ charts_payload|json_script:"traffic-charts-data" }}
+    {{ daily_summary_payload|json_script:"traffic-daily-data" }}
+    {% endif %}
+</div>
+
+{% if report and stats %}
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<script>
+    document.addEventListener("DOMContentLoaded", function () {
+        const sensorsData = JSON.parse(document.getElementById("traffic-sensors-data").textContent);
+        const chartsData = JSON.parse(document.getElementById("traffic-charts-data").textContent);
+        const dailyData = JSON.parse(document.getElementById("traffic-daily-data").textContent);
+
+        const fontFamily = "'IBM Plex Sans Thai', 'Prompt', sans-serif";
+        Chart.defaults.font.family = fontFamily;
+        Chart.defaults.color = "#475569";
+
+        function escapeHtml(value) {
+            return String(value ?? "")
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;")
+                .replace(/'/g, "&#39;");
+        }
+
+        // -------------------------------------------------------------------
+        // 1. แผนที่ Leaflet แสดงจุดตรวจวัดจราจร
+        // -------------------------------------------------------------------
+        const mapEl = document.getElementById("traffic-map");
+        const markersById = {};
+        let map = null;
+
+        if (mapEl && typeof L !== "undefined" && sensorsData.length > 0) {
+            map = L.map(mapEl).setView([sensorsData[0].latitude, sensorsData[0].longitude], 15);
+            L.tileLayer(
+                "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+                {
+                    maxZoom: 18,
+                    attribution: "Tiles &copy; Esri",
+                }
+            ).addTo(map);
+
+            const bounds = [];
+            sensorsData.forEach(s => {
+                const isInbound = String(s.direction_th).includes("ขาเข้า");
+                const color = isInbound ? "#2563eb" : "#d97706";
+                const marker = L.circleMarker([s.latitude, s.longitude], {
+                    radius: 10,
+                    fillColor: color,
+                    color: "#ffffff",
+                    weight: 2.5,
+                    opacity: 1,
+                    fillOpacity: 0.92,
+                }).addTo(map);
+
+                const popupHtml = `
+                    <div style="min-width: 215px; font-size: 12px; line-height: 1.5;">
+                        <div style="font-weight: 700; color: #0f172a; font-size: 13px;">
+                            ${escapeHtml(s.sensor_id)} · ${escapeHtml(s.road_name_th)}
+                        </div>
+                        <div style="color: #64748b; margin-bottom: 6px;">
+                            ทิศทาง: <b>${escapeHtml(s.direction_th)}</b> (${Number(s.lanes)} ช่องจราจร)
+                        </div>
+                        <div>🚗 เฉลี่ยต่อวัน: <b>${s.aadt !== null ? Math.round(Number(s.aadt)).toLocaleString() + " คัน/วัน" : "-"}</b></div>
+                        <div>🚙 สัดส่วนรถยนต์นั่ง: <b>${s.car_share_pct !== null ? Number(s.car_share_pct).toFixed(1) + "%" : "-"}</b></div>
+                        <div>⚡ ความเร็วเฉลี่ย: <b>${s.avg_speed_kmh !== null ? Number(s.avg_speed_kmh).toFixed(1) + " กม./ชม." : "-"}</b></div>
+                        <div style="margin-top: 4px; color: #b45309; font-size: 11px;">
+                            ข้อมูลครบ ${Number(s.received_hours).toLocaleString()}/${Number(s.expected_hours).toLocaleString()} ชม.
+                        </div>
+                    </div>
+                `;
+                marker.bindPopup(popupHtml);
+                markersById[s.sensor_id] = marker;
+                bounds.push([s.latitude, s.longitude]);
+            });
+
+            if (bounds.length > 1) {
+                map.fitBounds(bounds, { padding: [40, 40], maxZoom: 16 });
+            }
+        }
+
+        // -------------------------------------------------------------------
+        // 2. กราฟ Chart.js ทั้ง 4 มุมมอง พร้อมปุ่มสลับ Scope
+        // -------------------------------------------------------------------
+        const initSeries = chartsData.scopes["ALL"];
+
+        // 2.1 Hourly Profile Chart
+        const hourlyChart = new Chart(document.getElementById("hourlyTrafficChart"), {
+            type: "bar",
+            data: {
+                labels: chartsData.hour_labels,
+                datasets: [
+                    {
+                        label: "ปริมาณรถเฉลี่ย (คัน/ชม.)",
+                        data: initSeries.hourly_avg_vehicles,
+                        backgroundColor: "rgba(37, 99, 235, 0.78)",
+                        borderRadius: 4,
+                        yAxisID: "yVeh",
+                    },
+                    {
+                        type: "line",
+                        label: "ความเร็วเฉลี่ย (กม./ชม.)",
+                        data: initSeries.hourly_avg_speed,
+                        borderColor: "#d97706",
+                        backgroundColor: "#d97706",
+                        borderWidth: 2.3,
+                        pointRadius: 2.5,
+                        tension: 0.3,
+                        spanGaps: false,
+                        yAxisID: "ySpd",
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: "index", intersect: false },
+                scales: {
+                    yVeh: {
+                        type: "linear",
+                        position: "left",
+                        beginAtZero: true,
+                        ticks: { callback: v => Number(v).toLocaleString() },
+                    },
+                    ySpd: {
+                        type: "linear",
+                        position: "right",
+                        suggestedMin: 30,
+                        suggestedMax: 65,
+                        grid: { drawOnChartArea: false },
+                        ticks: { callback: v => v + " กม./ชม." },
+                    },
+                },
+            },
+        });
+
+        // 2.2 Weekday Profile Chart
+        const weekdayChart = new Chart(document.getElementById("weekdayTrafficChart"), {
+            type: "bar",
+            data: {
+                labels: chartsData.weekday_labels,
+                datasets: [
+                    {
+                        label: "ปริมาณรถเฉลี่ยต่อวัน (คัน/วัน)",
+                        data: initSeries.weekday_avg_daily_vehicles,
+                        backgroundColor: chartsData.weekday_labels.map((_, idx) =>
+                            idx >= 5 ? "rgba(217, 119, 6, 0.80)" : "rgba(79, 70, 229, 0.78)"
+                        ),
+                        borderRadius: 6,
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        ticks: { callback: v => Number(v).toLocaleString() },
+                    },
+                },
+            },
+        });
+
+        // 2.3 Monthly Trend Chart
+        const monthlyChart = new Chart(document.getElementById("monthlyTrafficChart"), {
+            type: "bar",
+            data: {
+                labels: chartsData.month_labels,
+                datasets: [
+                    {
+                        label: "ปริมาณรถรวมรายเดือน (คัน)",
+                        data: initSeries.monthly_total_vehicles,
+                        backgroundColor: "rgba(13, 148, 136, 0.78)",
+                        borderRadius: 6,
+                        yAxisID: "yVeh",
+                    },
+                    {
+                        type: "line",
+                        label: "ความเร็วเฉลี่ย (กม./ชม.)",
+                        data: initSeries.monthly_avg_speed,
+                        borderColor: "#e11d48",
+                        backgroundColor: "#e11d48",
+                        borderWidth: 2.3,
+                        pointRadius: 3,
+                        tension: 0.3,
+                        spanGaps: false,
+                        yAxisID: "ySpd",
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: "index", intersect: false },
+                scales: {
+                    yVeh: {
+                        type: "linear",
+                        position: "left",
+                        beginAtZero: true,
+                        ticks: { callback: v => Number(v).toLocaleString() },
+                    },
+                    ySpd: {
+                        type: "linear",
+                        position: "right",
+                        suggestedMin: 40,
+                        suggestedMax: 65,
+                        grid: { drawOnChartArea: false },
+                        ticks: { callback: v => v + " กม./ชม." },
+                    },
+                },
+            },
+        });
+
+        // 2.4 Vehicle Mix Comparison Chart
+        new Chart(document.getElementById("vehicleMixChart"), {
+            type: "bar",
+            data: {
+                labels: chartsData.vehicle_mix.labels,
+                datasets: [
+                    {
+                        label: "รถยนต์นั่งส่วนบุคคล",
+                        data: chartsData.vehicle_mix.cars,
+                        backgroundColor: "rgba(37, 99, 235, 0.85)",
+                        borderRadius: 4,
+                    },
+                    {
+                        label: "รถจักรยานยนต์",
+                        data: chartsData.vehicle_mix.motorcycles,
+                        backgroundColor: "rgba(16, 185, 129, 0.82)",
+                        borderRadius: 4,
+                    },
+                    {
+                        label: "รถบรรทุก / รถขนาดใหญ่",
+                        data: chartsData.vehicle_mix.heavy,
+                        backgroundColor: "rgba(217, 119, 6, 0.85)",
+                        borderRadius: 4,
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: "index", intersect: false },
+                scales: {
+                    x: { stacked: true },
+                    y: {
+                        stacked: true,
+                        beginAtZero: true,
+                        ticks: { callback: v => Number(v).toLocaleString() },
+                    },
+                },
+            },
+        });
+
+        function applyScope(scopeKey) {
+            const series = chartsData.scopes[scopeKey];
+            if (!series) return;
+
+            document.querySelectorAll(".scope-btn").forEach(btn => {
+                const active = btn.getAttribute("data-scope") === scopeKey;
+                btn.className = active
+                    ? "scope-btn rounded-lg px-3 py-1.5 text-xs font-semibold bg-slate-900 text-white shadow-sm transition"
+                    : "scope-btn rounded-lg px-3 py-1.5 text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition";
+            });
+
+            hourlyChart.data.datasets[0].data = series.hourly_avg_vehicles;
+            hourlyChart.data.datasets[1].data = series.hourly_avg_speed;
+            hourlyChart.update();
+
+            weekdayChart.data.datasets[0].data = series.weekday_avg_daily_vehicles;
+            weekdayChart.update();
+
+            monthlyChart.data.datasets[0].data = series.monthly_total_vehicles;
+            monthlyChart.data.datasets[1].data = series.monthly_avg_speed;
+            monthlyChart.update();
+        }
+
+        document.querySelectorAll(".scope-btn").forEach(btn => {
+            btn.addEventListener("click", function () {
+                applyScope(btn.getAttribute("data-scope"));
+            });
+        });
+
+        document.querySelectorAll("[data-focus-sensor]").forEach(btn => {
+            btn.addEventListener("click", function () {
+                const sid = btn.getAttribute("data-focus-sensor");
+                const marker = markersById[sid];
+                if (map && marker) {
+                    map.setView(marker.getLatLng(), 16, { animate: true });
+                    marker.openPopup();
+                }
+                applyScope(sid);
+            });
+        });
+
+        // -------------------------------------------------------------------
+        // 3. ตารางสรุปรายวัน (กรอง + เรียงลำดับ null-last + แบ่งหน้าละ 50 แถว)
+        // -------------------------------------------------------------------
+        const PAGE_SIZE = 50;
+        let sortKey = "obs_date";
+        let sortDir = "desc";
+        let currentPage = 1;
+
+        const filterSensorEl = document.getElementById("filter-sensor");
+        const filterMonthEl = document.getElementById("filter-month");
+        const filterDayTypeEl = document.getElementById("filter-daytype");
+        const resetBtnEl = document.getElementById("filter-reset");
+        const tbodyEl = document.getElementById("daily-tbody");
+        const rangeLabelEl = document.getElementById("daily-range-label");
+        const totalCountEl = document.getElementById("daily-total-count");
+        const pageIndEl = document.getElementById("page-indicator");
+        const prevBtnEl = document.getElementById("page-prev");
+        const nextBtnEl = document.getElementById("page-next");
+
+        const headerTitles = {
+            obs_date: "วันที่",
+            sensor_id: "เซนเซอร์ / ทิศทาง",
+            total_vehicles: "รถรวมทั้งวัน",
+            car_count: "รถยนต์นั่ง",
+            motorcycle_count: "มอเตอร์ไซค์",
+            avg_speed_kmh: "ความเร็วเฉลี่ย",
+            received_hours: "ชม.ข้อมูล",
+        };
+
+        function updateSortHeaders() {
+            document.querySelectorAll("th[data-sort]").forEach(th => {
+                const key = th.getAttribute("data-sort");
+                const base = headerTitles[key] || key;
+                th.textContent = key === sortKey
+                    ? `${base} ${sortDir === "asc" ? "↑" : "↓"}`
+                    : `${base} ↕`;
+            });
+        }
+
+        function formatCountCell(val, cls) {
+            if (val === null || val === undefined) {
+                return `<span class="text-slate-400">-</span>`;
+            }
+            return `<span class="${cls || "text-slate-700"}">${Number(val).toLocaleString()}</span>`;
+        }
+
+        function getFilteredAndSorted() {
+            const sVal = filterSensorEl ? filterSensorEl.value : "ALL";
+            const mVal = filterMonthEl ? filterMonthEl.value : "ALL";
+            const dVal = filterDayTypeEl ? filterDayTypeEl.value : "ALL";
+
+            const rows = dailyData.filter(r => {
+                if (sVal !== "ALL" && r.sensor_id !== sVal) return false;
+                if (mVal !== "ALL" && Number(r.month) !== Number(mVal)) return false;
+                if (dVal === "weekday" && r.is_weekend) return false;
+                if (dVal === "weekend" && !r.is_weekend) return false;
+                if (dVal === "missing" && !r.has_missing_hours) return false;
+                return true;
+            });
+
+            rows.sort((a, b) => {
+                const av = a[sortKey];
+                const bv = b[sortKey];
+                const aNull = av === null || av === undefined;
+                const bNull = bv === null || bv === undefined;
+                if (aNull && bNull) return a.obs_date.localeCompare(b.obs_date);
+                if (aNull) return 1;
+                if (bNull) return -1;
+
+                let cmp = 0;
+                if (sortKey === "obs_date" || sortKey === "sensor_id") {
+                    cmp = String(av).localeCompare(String(bv));
+                } else {
+                    cmp = Number(av) - Number(bv);
+                }
+                if (cmp === 0) {
+                    cmp = sortKey === "obs_date"
+                        ? String(a.sensor_id).localeCompare(String(b.sensor_id))
+                        : String(a.obs_date).localeCompare(String(b.obs_date));
+                }
+                return sortDir === "asc" ? cmp : -cmp;
+            });
+
+            return rows;
+        }
+
+        function renderDailyTable() {
+            updateSortHeaders();
+            const rows = getFilteredAndSorted();
+            const total = rows.length;
+            const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+            if (currentPage > totalPages) currentPage = totalPages;
+            if (currentPage < 1) currentPage = 1;
+
+            const startIdx = (currentPage - 1) * PAGE_SIZE;
+            const pageRows = rows.slice(startIdx, startIdx + PAGE_SIZE);
+
+            if (totalCountEl) totalCountEl.textContent = total.toLocaleString();
+            if (rangeLabelEl) {
+                rangeLabelEl.textContent = total === 0
+                    ? "0"
+                    : `${(startIdx + 1).toLocaleString()}–${(startIdx + pageRows.length).toLocaleString()}`;
+            }
+            if (pageIndEl) pageIndEl.textContent = `หน้า ${currentPage} / ${totalPages}`;
+            if (prevBtnEl) prevBtnEl.disabled = currentPage <= 1;
+            if (nextBtnEl) nextBtnEl.disabled = currentPage >= totalPages;
+
+            if (!tbodyEl) return;
+            if (pageRows.length === 0) {
+                tbodyEl.innerHTML = `
+                    <tr>
+                        <td colspan="8" class="p-8 text-center text-slate-500 text-sm">
+                            ไม่พบรายการสรุปรายวันที่ตรงกับเงื่อนไขตัวกรอง
+                        </td>
+                    </tr>
+                `;
+                return;
+            }
+
+            tbodyEl.innerHTML = pageRows.map(r => {
+                const hrsBadge = r.has_missing_hours
+                    ? `<span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800">${Number(r.received_hours)}/24</span>`
+                    : `<span class="text-emerald-700 font-semibold">${Number(r.received_hours)}/24</span>`;
+                const spdHtml = r.avg_speed_kmh !== null && r.avg_speed_kmh !== undefined
+                    ? `<span class="font-semibold text-slate-800">${Number(r.avg_speed_kmh).toFixed(1)} กม./ชม.</span>`
+                    : `<span class="text-slate-400">-</span>`;
+                return `
+                    <tr class="hover:bg-slate-50 transition">
+                        <td class="p-3">
+                            <span class="font-mono font-semibold text-slate-800">${escapeHtml(r.obs_date)}</span>
+                            <span class="ml-1.5 text-[11px] ${r.is_weekend ? "text-amber-700 font-semibold" : "text-slate-400"}">(${escapeHtml(r.weekday_th)})</span>
+                        </td>
+                        <td class="p-3">
+                            <span class="font-mono font-bold text-slate-900">${escapeHtml(r.sensor_id)}</span>
+                            <span class="text-slate-600 ml-1">${escapeHtml(r.direction_th)}</span>
+                        </td>
+                        <td class="p-3 text-right font-mono">${formatCountCell(r.total_vehicles, "font-bold text-slate-900")}</td>
+                        <td class="p-3 text-right font-mono">${formatCountCell(r.car_count, "font-semibold text-blue-700")}</td>
+                        <td class="p-3 text-right font-mono">${formatCountCell(r.motorcycle_count, "text-emerald-700")}</td>
+                        <td class="p-3 text-right font-mono">${spdHtml}</td>
+                        <td class="p-3 text-center font-mono text-xs text-slate-600">${escapeHtml(r.peak_hour_label)}</td>
+                        <td class="p-3 text-center font-mono">${hrsBadge}</td>
+                    </tr>
+                `;
+            }).join("");
+        }
+
+        document.querySelectorAll("th[data-sort]").forEach(th => {
+            th.addEventListener("click", function () {
+                const key = th.getAttribute("data-sort");
+                if (sortKey === key) {
+                    sortDir = sortDir === "desc" ? "asc" : "desc";
+                } else {
+                    sortKey = key;
+                    sortDir = key === "sensor_id" ? "asc" : "desc";
+                }
+                currentPage = 1;
+                renderDailyTable();
+            });
+        });
+
+        [filterSensorEl, filterMonthEl, filterDayTypeEl].forEach(el => {
+            if (el) {
+                el.addEventListener("change", function () {
+                    currentPage = 1;
+                    renderDailyTable();
+                });
+            }
+        });
+
+        if (resetBtnEl) {
+            resetBtnEl.addEventListener("click", function () {
+                if (filterSensorEl) filterSensorEl.value = "ALL";
+                if (filterMonthEl) filterMonthEl.value = "ALL";
+                if (filterDayTypeEl) filterDayTypeEl.value = "ALL";
+                sortKey = "obs_date";
+                sortDir = "desc";
+                currentPage = 1;
+                renderDailyTable();
+            });
+        }
+
+        if (prevBtnEl) {
+            prevBtnEl.addEventListener("click", function () {
+                if (currentPage > 1) {
+                    currentPage -= 1;
+                    renderDailyTable();
+                }
+            });
+        }
+        if (nextBtnEl) {
+            nextBtnEl.addEventListener("click", function () {
+                currentPage += 1;
+                renderDailyTable();
+            });
+        }
+
+        renderDailyTable();
+    });
+</script>
+{% endif %}
+{% endblock %}

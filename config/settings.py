@@ -46,6 +46,7 @@ INSTALLED_APPS = [
     "apps.villages",
     "apps.pos",
     "apps.weather",
+    "apps.traffic",
 ]
 
 TAILWIND_APP_NAME = "theme"

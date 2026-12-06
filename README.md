@@ -32,7 +32,8 @@ $$\text{ลูกค้าเป้าหมาย (คน)} = \text{แรง�
 | **`integration`** | คำนวณระยะทาง Haversine 2 กม. และจัดอันดับ 7 ห้อง | ⏳ รอดำเนินการ | รวมตัวเลขแรงงาน + จปฐ. เพื่อเลือกห้องที่ดีที่สุด |
 | **`pos`** | ข้อมูลขายหน้าร้าน จ.อุบลฯ (สาขา `S3401`, สินค้า, สมาชิก, ใบเสร็จ) | ✅ เสร็จแล้ว | Cursor Pagination + Relational DB + กราฟวิเคราะห์กำลังซื้อ 4 มุมมอง & ตาราง Gross Margin |
 | **`weather`** | อากาศรายวันปี 2025 ของ 4 สถานี จ.อุบลฯ (อุณหภูมิ, ฝน, PM2.5) | ✅ เสร็จแล้ว | แบ่งดึงทีละเดือน (≤ 31 วัน/request) + แปลง `-999` → `None` + แผนที่ 4 สถานี + กราฟ EDA 4 มุมมอง & รายงาน Data Quality |
-| **`services เสริมอื่น`** | `registry`, `traffic`, `hospital` ฯลฯ | ⚪ บริบทเสริม | สำหรับแสดงข้อมูลบริบทเพิ่มเติมใน Dashboard |
+| **`traffic`** | ปริมาณจราจรรายชั่วโมงปี 2025 บน ถ.มิตรภาพ จ.อุบลฯ (2 ทิศทาง) | ✅ เสร็จแล้ว | OAuth2 Bearer Auto-Refresh + GeoJSON `[lon, lat]` + แปลง `period_end` ข้ามเที่ยงคืน + แผนที่ & กราฟ EDA 4 มุมมอง |
+| **`services เสริมอื่น`** | `registry`, `hospital` ฯลฯ | ⚪ บริบทเสริม | สำหรับแสดงข้อมูลบริบทเพิ่มเติมใน Dashboard |
 
 ---
 
@@ -54,6 +55,7 @@ group4/
 │  ├─ villages/             # จัดการข้อมูลหมู่บ้าน จปฐ. (services.py, parsers.py, models.py)
 │  ├─ pos/                  # จัดการข้อมูลขายหน้าร้าน จ.อุบลฯ (services.py, models.py)
 │  ├─ weather/              # จัดการข้อมูลอากาศรายวัน 4 สถานี จ.อุบลฯ (services.py, parsers.py, models.py)
+│  ├─ traffic/              # จัดการข้อมูลจราจรรายชั่วโมง OAuth2 + GeoJSON (services.py, parsers.py, models.py)
 │  └─ integration/          # คำนวณระยะทางและจัดอันดับห้องเช่า
 ├─ templates/               # Shared HTML Templates (Tailwind CSS)
 │  ├─ base.html             # Layout หลัก (Sidebar + Header)
@@ -61,7 +63,8 @@ group4/
 │  ├─ labor/                # หน้าเว็บแรงงาน
 │  ├─ villages/             # หน้าเว็บข้อมูลหมู่บ้าน จปฐ. (กราฟ EDA + แผนที่ + ตาราง)
 │  ├─ pos/                  # หน้าเว็บวิเคราะห์กำลังซื้อหน้าร้าน POS จ.อุบลฯ
-│  └─ weather/              # หน้าเว็บวิเคราะห์สภาพอากาศ ปริมาณฝน และฝุ่น PM2.5 จ.อุบลฯ
+│  ├─ weather/              # หน้าเว็บวิเคราะห์สภาพอากาศ ปริมาณฝน และฝุ่น PM2.5 จ.อุบลฯ
+│  └─ traffic/              # หน้าเว็บวิเคราะห์ปริมาณจราจร ชั่วโมงเร่งด่วน และสัดส่วนประเภทรถ จ.อุบลฯ
 ├─ theme/                   # Tailwind CSS Theme Application
 ├─ pyproject.toml           # การจัดการ Dependencies ด้วย uv
 ├─ uv.lock
@@ -114,6 +117,7 @@ External API / Web
 | `/villages/` | **ข้อมูลหมู่บ้าน (Villages)** | ข้อมูล จปฐ. จ.อุบลราชธานี (ปี 68 สำรอง 67), รายงาน Data Quality, กราฟ EDA 2 ภาพ, แผนที่ Leaflet และตารางจัดเรียง (รองรับ `?refresh=1`) |
 | `/pos/` | **ระบบขายหน้าร้าน (POS Insights)** | ยอดขายสาขา `S3401` ปี 2025, พฤติกรรมการช้อปปิ้งรายชั่วโมง, กำลังซื้อตามระดับสมาชิก/`village_code` และตาราง Gross Margin สินค้า |
 | `/weather/` | **สภาพอากาศและฝุ่น PM2.5 (Weather)** | สถานีตรวจอากาศ 4 แห่งใน จ.อุบลฯ ปี 2025, แผนที่ Leaflet, กราฟฤดูกาล/ฝน/PM2.5 4 มุมมอง, รายงาน Data Quality (`-999` & วันขาดหาย) และตารางรายวัน |
+| `/traffic/` | **ปริมาณจราจร (Traffic)** | จุดตรวจวัด 2 ทิศทางบน ถ.มิตรภาพ ปี 2025 (`17,431` ชม.), แผนที่ Leaflet, กราฟชั่วโมงเร่งด่วน/วันในสัปดาห์/สัดส่วนประเภทรถ และตารางสรุปรายวัน |
 | `/integration/`| **การบูรณาการข้อมูล (Integration)** | คำนวณรัศมี 2 กม. และผลจัดอันดับ (กำลังพัฒนา) |
 | `/admin/` | **Django Admin** | ระบบจัดการฐานข้อมูลหลังบ้าน |
 
@@ -162,7 +166,7 @@ External API / Web
 
 7. รันชุดทดสอบระบบ (Unit Tests):
    ```powershell
-   uv run python manage.py test apps.villages.tests apps.labor.tests apps.realestate.tests apps.pos.tests apps.weather.tests
+   uv run python manage.py test apps.villages.tests apps.labor.tests apps.realestate.tests apps.pos.tests apps.weather.tests apps.traffic.tests
    ```
 
 ---
