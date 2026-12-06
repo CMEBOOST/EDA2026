@@ -12,6 +12,7 @@
 2. **Layer 2 — ข้อมูลเชิงลึกเสริมการวิเคราะห์ธุรกิจ (Supporting Market Intelligence):**
    - **ไม่นำไปบวกปนในสูตรคะแนนหลัก** แต่ใช้อธิบายกำลังซื้อจริงในพื้นที่ พฤติกรรมการช้อปปิ้ง ช่วงเวลาเปิด-ปิดร้าน และหมวดสินค้าที่เหมาะสม
    - ประกอบด้วย: **`pos`** (เชื่อมกับหมู่บ้านผ่าน `village_code` และเชื่อมกับทะเบียนสาขาผ่าน `registry_branch_no`)
+   - และ **`weather`** (เชื่อมกับ POS ผ่าน "วันที่" และเชื่อมกับห้องเช่าผ่าน "สถานีที่ใกล้ที่สุด" — ทั้งสองอย่างคำนวณใน `integration`)
 
 ---
 
@@ -31,6 +32,8 @@ flowchart TB
         PT["🧾 PosTransaction (pos)<br/>• txn_id (PK, 3,586 บิล ปี 2025)<br/>• store_code = 'S3401'<br/>• customer_id (Nullable)<br/>• txn_time (+07:00), total_amount, payment_method"]
         PS["🛒 PosStore (pos)<br/>• store_code = 'S3401'<br/>• province_code = '34'<br/>• registry_branch_no = '00082'"]
         PP["📦 PosProduct (pos)<br/>• sku (PK, 114 รายการ)<br/>• category, unit_price, unit_cost"]
+        WS["🌡️ WeatherStation (weather)<br/>• station_id (PK, 4 สถานี)<br/>• latitude, longitude"]
+        WD["🌧️ WeatherDaily (weather)<br/>• station_id (FK) + obs_date (unique)<br/>• temp_max/min, rainfall, pm25 (Nullable)"]
     end
 
     RE <-->|"Spatial Join (Haversine ≤ 2.0 กม.)<br/>เทียบพิกัดห้องเช่า กับ พิกัดบริษัท"| LC
@@ -40,6 +43,10 @@ flowchart TB
     VL <-.->|"Key Join: village_code<br/>(ตรงกัน 602 / 650 คน ใน 11 หมู่บ้าน)"| PC
     PC <-.->|"Key Join: customer_id<br/>(บิลสมาชิกอุบล 1,798 บิล)"| PT
     PS -->|"Key Join: store_code ('S3401')"| PT
+
+    WS -->|"1 : N (ForeignKey)"| WD
+    WD <-.->|"Temporal Join: obs_date = DATE(txn_time +07:00)"| PT
+    RE <-.->|"Nearest Station (Haversine)"| WS
 ```
 
 ---
@@ -54,6 +61,9 @@ flowchart TB
 | **`Village` $\leftrightarrow$ `PosCustomer`** | **เชิงรหัส (`village_code`)** | `Village.village_code = PosCustomer.village_code` (รหัสหมู่บ้าน 8 หลักขึ้นต้นด้วย `34`) | ข้อมูลสมาชิกสะสม | **(Insight เสริม)** ดูจำนวนสมาชิกห้าง รายได้ต่อเดือน และกำลังซื้อจริงในแต่ละหมู่บ้าน |
 | **`PosCustomer` $\leftrightarrow$ `PosTransaction`** | **เชิงรหัส (`customer_id`)** | `PosCustomer.customer_id = PosTransaction.customer_id` (รหัสรูปแบบ `C-xxxxxx`, รองรับบิลขาจรที่เป็น `NULL`) | **1 ม.ค. – 31 ธ.ค. 2025** (เขตเวลาไทย `+07:00`) | **(Insight เสริม)** วิเคราะห์ยอดซื้อต่อตะกร้า ช่วงเวลาขายดี และวิธีชำระเงินตามระดับสมาชิก |
 | **`PosStore` $\leftrightarrow$ `PosTransaction`** | **เชิงรหัส (`store_code`)** | `PosStore.store_code = PosTransaction.store_code` (`"S3401"`) | ปี ค.ศ. 2025 | **(Insight เสริม)** กรองเฉพาะธุรกรรมที่เกิดในสาขาไฮเปอร์มาร์เก็ต จ.อุบลราชธานี |
+| **`WeatherStation` $\leftrightarrow$ `WeatherDaily`** | **เชิงรหัส (ForeignKey `1:N`)** | `WeatherDaily.station_id` + unique `(station, obs_date)` | **1 ม.ค. – 31 ธ.ค. 2025** | เก็บค่าตรวจวัดรายวันต่อสถานี |
+| **`WeatherDaily` $\leftrightarrow$ `PosTransaction`** *(ทำใน `integration`)* | **เชิงเวลา (Temporal)** | `WeatherDaily.obs_date = DATE(PosTransaction.txn_time)` ในเขตเวลา `+07:00` (ใช้สถานี `ST376` เมืองอุบลฯ เป็นตัวแทน) | ปี ค.ศ. 2025 รายวัน | **(Insight เสริม)** ฝน/PM2.5/อุณหภูมิ กระทบยอดขายรายวันหรือไม่ — วันที่สถานีไม่มีข้อมูลต้องตัดออก ห้ามเติมค่า |
+| **`RealEstateListing` $\leftrightarrow$ `WeatherStation`** *(ทำใน `integration`)* | **เชิงพื้นที่ (Nearest)** | Haversine หา `station_id` ที่ใกล้ห้องเช่าที่สุด | ปี ค.ศ. 2025 | **(Insight เสริม)** แสดงค่าเฉลี่ย PM2.5/ฝนของทำเล ไม่นำไปรวมในคะแนนหลัก |
 | **`PosStore` $\leftrightarrow$ `sim-registry`** *(อนาคตถ้าใช้)* | **เชิงรหัส (`registry_branch_no`)** | `PosStore.registry_branch_no = "00082"` | ปัจจุบัน | เผื่อต้องการดึงพิกัดที่ตั้งของห้าง `S3401` มาปักหมุดเทียบกับห้องเช่าทั้ง 7 ห้อง |
 
 ---
@@ -66,6 +76,7 @@ flowchart TB
 | **`labor`** | `sim-labor` (`/api/companies` JSON + HTTP Basic Auth) | `LaborCompany`, `LaborWorker` | **16 บริษัท / 316 ลูกจ้าง** *(เงินเดือน $\ge 35k$ จำนวน 98 คน = น้ำหนักรวม 619.82 คน)* | • `workers` ซ้อนเป็น JSON array ในบริษัท $\rightarrow$ Flatten แยกเป็น 2 ตารางผูก FK<br/>• `registration_no` ว่าง 3 บริษัท $\rightarrow$ รองรับค่า `NULL`<br/>• แบ่งหน้า `offset`/`limit` $\rightarrow$ วนดึงครบทุกหน้าและตรวจเทียบกับ `total` |
 | **`villages`** | `sim-villages` (`/jpt/report.xlsx` Excel 2 Sheets + Header `X-API-Key`) | `Village` | **43 หมู่บ้าน** *(จากต้นทาง 44 แห่ง; เข้าเกณฑ์ $\ge 100k$ จำนวน 1 แห่ง คือ `34151502` บ้านโพธิ์ไทร 131,204 บ./ปี)* | • 3 แถวแรกเป็นหัวรายงาน $\rightarrow$ เริ่มอ่านคอลัมน์ที่แถว 4<br/>• `34152601` ปี 2568 ว่าง $\rightarrow$ Fallback ใช้แถวปี 2567 แทน<br/>• `34010702` (บ้านบ่อทอง) ว่างทั้ง 2 ปี $\rightarrow$ ตัดออกและบันทึกใน `VillageSyncMeta` |
 | **`pos`** | `sim-pos` (`/v1/*` JSON Cursor Pagination + Header `X-API-Key`) | `PosStore`, `PosProduct`, `PosCustomer`, `PosTransaction` | **1 สาขา (`S3401`), 114 สินค้า, 650 สมาชิกอุบลฯ, 3,586 ใบเสร็จ** *(ยอดรวม 9.89 ล้านบาท)* | • ใช้รหัสจังหวัด `"34"` แทนชื่อภาษาไทย `"อุบลราชธานี"`<br/>• จำกัด 60 req/นาที $\rightarrow$ ดึงครั้งเดียวเก็บลง SQLite แบบ `bulk_create` + Retry เมื่อติด 429<br/>• เวลาใบเสร็จเป็น `+07:00` $\rightarrow$ แปลงเขตเวลาไทยตรงกันทั้งขาเข้าและขาออก |
+| **`weather`** | `sim-weather` (`/data/stations`, `/data/daily` JSON + Query `?appid=`) | `WeatherStation`, `WeatherDaily`, `WeatherSyncMeta` | **4 สถานี (ST135 วารินฯ, ST278 เดชอุดม, ST320 โขงเจียม, ST376 เมืองอุบลฯ), 1,430 แถวรายวัน ปี 2025** | • `/data/daily` ขอได้ ≤ 31 วัน $\rightarrow$ แบ่งดึงทีละเดือน (48 request + 1)<br/>• ค่าวัดไม่ได้เป็น `-999` $\rightarrow$ แปลงเป็น `None` (PM2.5 หาย 11 ค่า)<br/>• วันไม่มีแถว 30 วัน (ST135: 10, ST278: 6, ST320: 4, ST376: 10) $\rightarrow$ บันทึก `missing_day` ใน `WeatherSyncMeta.quality` ไม่เติมค่า<br/>• API key อยู่ใน URL $\rightarrow$ ลบออกจากข้อความ error และตัด exception chain |
 
 ---
 

@@ -1,6 +1,6 @@
-from datetime import datetime
-from typing import List, Literal, Optional
-from pydantic import BaseModel, Field
+from datetime import date, datetime
+from typing import Any, Dict, List, Literal, Optional
+from pydantic import BaseModel, Field, field_validator
 
 # 1. โมเดลพิกัดสถานที่ทำงานของบริษัท
 class Location(BaseModel):
@@ -210,5 +210,82 @@ class PosUbonReportResponse(BaseModel):
     products: List[PosProductRecord] = Field(default_factory=list)
     customers: List[PosCustomerRecord] = Field(default_factory=list)
     transactions: List[PosTransactionRecord] = Field(default_factory=list)
+    synced_at: datetime | None = None
+    upstream_warning: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Weather (sim-weather) — สถานีตรวจอากาศและค่าตรวจวัดรายวัน
+# ---------------------------------------------------------------------------
+WEATHER_MISSING_VALUE = -999
+WEATHER_MEASURE_FIELDS = ("temp_max_c", "temp_min_c", "rainfall_mm", "pm25_ugm3")
+
+
+class WeatherStationRecord(BaseModel):
+    station_id: str = Field(min_length=1)
+    station_name: str = Field(min_length=1)
+    province_name_th: str = Field(min_length=1)
+    district_th: str = Field(min_length=1)
+    latitude: float = Field(ge=5.0, le=21.0)
+    longitude: float = Field(ge=97.0, le=106.0)
+    elevation_m: float | None = None
+    opened_date: date
+    closed_date: date | None = None
+    has_pm25_sensor: bool
+
+
+class WeatherDailyRecord(BaseModel):
+    station_id: str = Field(min_length=1)
+    obs_date: date
+    temp_max_c: float | None = None
+    temp_min_c: float | None = None
+    rainfall_mm: float | None = None
+    pm25_ugm3: float | None = None
+
+    @field_validator(*WEATHER_MEASURE_FIELDS, mode="before")
+    @classmethod
+    def _missing_sentinel_to_none(cls, value: Any) -> Any:
+        # API ส่งค่าที่วัดไม่ได้เป็น -999 (ไม่ใช่ null) ต้องแปลงก่อนคำนวณ
+        if value is None:
+            return None
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            if float(value) == float(WEATHER_MISSING_VALUE):
+                return None
+        return value
+
+
+class WeatherIssue(BaseModel):
+    station_id: str
+    obs_date: date | None = None
+    issue_type: Literal[
+        "missing_day",
+        "missing_value",
+        "duplicate_day",
+        "out_of_requested_range",
+        "out_of_range",
+    ]
+    field: str | None = None
+    detail: str
+
+
+class WeatherStationQuality(BaseModel):
+    station_id: str
+    expected_days: int = Field(ge=0)
+    received_days: int = Field(ge=0)
+    missing_days: int = Field(ge=0)
+    missing_values: Dict[str, int] = Field(default_factory=dict)
+
+
+class WeatherDataQuality(BaseModel):
+    stations: List[WeatherStationQuality] = Field(default_factory=list)
+    issues: List[WeatherIssue] = Field(default_factory=list)
+
+
+class WeatherUbonReportResponse(BaseModel):
+    province: str = "อุบลราชธานี"
+    year: int = 2025
+    stations: List[WeatherStationRecord] = Field(default_factory=list)
+    daily: List[WeatherDailyRecord] = Field(default_factory=list)
+    data_quality: WeatherDataQuality = Field(default_factory=WeatherDataQuality)
     synced_at: datetime | None = None
     upstream_warning: str | None = None
