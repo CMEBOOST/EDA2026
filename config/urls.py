@@ -25,6 +25,7 @@ urlpatterns = [
     path('labor/', include("apps.labor.urls")),
     path('villages/', include("apps.villages.urls")),
     path('pos/', include("apps.pos.urls")),
+    path('weather/', include("apps.weather.urls")),
 ]
 
 if settings.DEBUG:

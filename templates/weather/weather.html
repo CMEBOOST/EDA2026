@@ -1,0 +1,1072 @@
+{% extends "base.html" %}
+
+{% block title %}สภาพอากาศ ปริมาณฝน และฝุ่น PM2.5 - จ.อุบลราชธานี{% endblock %}
+
+{% block content %}
+<!-- Leaflet CSS -->
+<link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+/>
+
+<style>
+    /* ป้องกัน Leaflet ซ้อนทับ Navbar (z-20) และ Sidebar (z-30) ของ Base Template */
+    .leaflet-pane {
+        z-index: 1 !important;
+    }
+    .leaflet-top,
+    .leaflet-bottom {
+        z-index: 2 !important;
+    }
+    .leaflet-container {
+        font-family: inherit;
+    }
+</style>
+
+<div class="space-y-8">
+    <!-- 1. แถบสถานะแหล่งข้อมูล เวลาซิงค์ และปุ่มรีเฟรช -->
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+            {% if data_from == "api" %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
+                <span class="w-2 h-2 mr-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                แหล่งข้อมูล: สดจาก API (Live Sync)
+            </span>
+            {% elif data_from == "cache" %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">
+                <span class="w-2 h-2 mr-1.5 rounded-full bg-blue-500"></span>
+                แหล่งข้อมูล: แคช (Cache)
+            </span>
+            {% elif data_from == "database" %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-indigo-100 text-indigo-800">
+                <span class="w-2 h-2 mr-1.5 rounded-full bg-indigo-500"></span>
+                แหล่งข้อมูล: ฐานข้อมูลในเครื่อง (SQLite)
+            </span>
+            {% else %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-rose-100 text-rose-800">
+                <span class="w-2 h-2 mr-1.5 rounded-full bg-rose-500"></span>
+                สถานะ: ดึงข้อมูลไม่สำเร็จ (Error)
+            </span>
+            {% endif %}
+
+            {% if report and report.synced_at %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-700">
+                ซิงค์ล่าสุด: {{ report.synced_at|date:"d/m/Y H:i:s" }} UTC
+            </span>
+            {% endif %}
+
+            {% if stats %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-800">
+                ปี {{ report.year }} · {{ stats.station_count }} สถานี · {{ stats.daily_count|floatformat:0 }} / {{ stats.expected_days_total|floatformat:0 }} วัน
+            </span>
+            {% endif %}
+        </div>
+
+        <a
+            href="{% url 'weather' %}?refresh=1"
+            class="inline-flex items-center rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 transition"
+        >
+            ↻ ซิงค์ข้อมูลใหม่จาก Weather API
+        </a>
+    </div>
+
+    <!-- Header & Breadcrumb -->
+    <div>
+        <nav class="mb-2 flex items-center space-x-2 text-sm text-slate-500">
+            <a href="/" class="hover:text-blue-600">หน้าหลัก</a>
+            <span>/</span>
+            <span class="text-slate-800 font-medium">สภาพอากาศและฝุ่น PM2.5 (Weather Service)</span>
+        </nav>
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div>
+                <h1 class="text-2xl lg:text-3xl font-bold text-slate-900 tracking-tight">
+                    ข้อมูลสภาพอากาศ ปริมาณฝน และฝุ่น PM2.5 (จ.อุบลราชธานี)
+                </h1>
+                <p class="mt-1 text-sm text-slate-600">
+                    วิเคราะห์ฤดูกาล อุณหภูมิ มรสุมฝน และช่วงวิกฤตฝุ่น PM2.5 จากสถานีตรวจอากาศทั้ง 4 แห่งในปี 2025 เพื่อวางแผนปฏิบัติการหน้าร้านสินค้านำเข้าและอาหารพรีเมียม
+                </p>
+            </div>
+            <div class="flex items-center space-x-2">
+                <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-sky-100 text-sky-800">
+                    <span class="w-2 h-2 mr-1.5 rounded-full bg-sky-500"></span>
+                    จังหวัด: อุบลราชธานี (4 สถานี)
+                </span>
+            </div>
+        </div>
+    </div>
+
+    <!-- กล่องแจ้งเตือน Error -->
+    {% if error_message %}
+    <div class="rounded-2xl border border-rose-200 bg-rose-50 p-6 shadow-sm">
+        <div class="flex items-start space-x-3">
+            <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-600 text-white font-bold text-sm">
+                !
+            </div>
+            <div class="space-y-2">
+                <h2 class="text-base font-bold text-rose-900">ไม่สามารถแสดงข้อมูลสภาพอากาศได้ในขณะนี้</h2>
+                <p class="text-sm text-rose-800 leading-relaxed">{{ error_message }}</p>
+                <div class="pt-1">
+                    <a
+                        href="{% url 'weather' %}?refresh=1"
+                        class="inline-flex items-center rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 transition"
+                    >
+                        ลองซิงค์ข้อมูลใหม่อีกครั้ง
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    {% if report and stats %}
+    {% if report.upstream_warning %}
+    <div class="rounded-2xl border border-amber-300 bg-amber-50 p-4 shadow-sm">
+        <div class="flex items-start space-x-3">
+            <span class="text-amber-600 font-bold text-base">⚠️</span>
+            <div class="text-xs sm:text-sm text-amber-900 leading-relaxed">
+                <span class="font-bold">แจ้งเตือนแหล่งข้อมูลต้นทาง:</span>
+                {{ report.upstream_warning }}
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- 2. การ์ดบริบท Layer 2 + Quick Stats 4 ช่อง -->
+    <div class="rounded-2xl border border-sky-100 bg-gradient-to-r from-sky-50/80 to-indigo-50/50 p-5 shadow-sm">
+        <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            <div class="space-y-1">
+                <div class="inline-flex items-center space-x-2">
+                    <span class="px-2.5 py-0.5 rounded-md text-xs font-bold bg-sky-700 text-white">Layer 2: Environmental &amp; Seasonal Context</span>
+                    <span class="text-xs font-semibold text-sky-900">ข้อมูลสภาพแวดล้อมเสริมการวางแผนธุรกิจ (ไม่ปนในสูตรคะแนนหลัก)</span>
+                </div>
+                <p class="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                    ใช้วางแผนระบบควบคุมอุณหภูมิ/ความชื้นสำหรับชีส ช็อกโกแลต และไวน์นำเข้าในช่วงหน้าร้อนและมรสุมฝน (ก.ค.–ส.ค.) รวมถึงการออกแบบที่จอดรถกันฝนและบริการจัดส่ง/เครื่องฟอกอากาศในร้านช่วงฝุ่น PM2.5 สูง (ก.พ.–เม.ย.)
+                </p>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 shrink-0 text-xs bg-white/90 rounded-xl p-3 border border-sky-100">
+                <div>
+                    <span class="text-slate-400 block">สถานีใกล้โซนห้องเช่า</span>
+                    <span class="font-semibold text-slate-800 font-mono">ST376 · ST135</span>
+                </div>
+                <div>
+                    <span class="text-slate-400 block">เกณฑ์ PM2.5 ไทย (24 ชม.)</span>
+                    <span class="font-semibold text-rose-700 font-mono">&gt; {{ stats.pm25_threshold }} µg/m³</span>
+                </div>
+                <div class="col-span-2 sm:col-span-1">
+                    <span class="text-slate-400 block">รหัสค่าที่วัดไม่ได้ต้นทาง</span>
+                    <span class="font-semibold text-amber-700 font-mono">-999 → None</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Quick Stats 4 Cards -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">อุณหภูมิสูงสุด / ต่ำสุดเฉลี่ย</p>
+            <div class="mt-2 flex items-baseline space-x-2">
+                <span class="text-2xl font-extrabold text-orange-600">{% if stats.avg_temp_max is not None %}{{ stats.avg_temp_max|floatformat:1 }}°C{% else %}-{% endif %}</span>
+                <span class="text-sm font-semibold text-slate-500">/ {% if stats.avg_temp_min is not None %}{{ stats.avg_temp_min|floatformat:1 }}°C{% else %}-{% endif %}</span>
+            </div>
+            <p class="mt-1 text-xs text-slate-500">
+                ร้อนที่สุด <span class="font-semibold text-slate-800">{% if stats.max_temp_c is not None %}{{ stats.max_temp_c|floatformat:1 }}°C{% else %}-{% endif %}</span> ({{ stats.max_temp_station }}) · เย็นสุด {% if stats.min_temp_c is not None %}{{ stats.min_temp_c|floatformat:1 }}°C{% else %}-{% endif %}
+            </p>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">ปริมาณฝนสะสมเฉลี่ยต่อสถานี</p>
+            <div class="mt-2 flex items-baseline space-x-2">
+                <span class="text-2xl font-extrabold text-blue-600">{% if stats.avg_annual_rain_mm is not None %}{{ stats.avg_annual_rain_mm|floatformat:1 }}{% else %}-{% endif %}</span>
+                <span class="text-xs text-slate-500 font-medium">มม./ปี</span>
+            </div>
+            <p class="mt-1 text-xs text-slate-500">
+                สูงสุด {% if stats.max_station_rain_mm is not None %}{{ stats.max_station_rain_mm|floatformat:1 }} มม.{% else %}-{% endif %} ({{ stats.max_rain_station }}) · ฝนหนัก ≥{{ stats.heavy_rain_threshold|floatformat:0 }} มม. <span class="font-semibold text-blue-700">{{ stats.heavy_rain_days }}</span> ครั้ง
+            </p>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">ค่าฝุ่น PM2.5 เฉลี่ยทั้งปี</p>
+            <div class="mt-2 flex items-baseline space-x-2">
+                <span class="text-2xl font-extrabold text-rose-600">{% if stats.avg_pm25_ugm3 is not None %}{{ stats.avg_pm25_ugm3|floatformat:1 }}{% else %}-{% endif %}</span>
+                <span class="text-xs text-slate-500 font-medium">µg/m³</span>
+            </div>
+            <p class="mt-1 text-xs text-slate-500">
+                เกินเกณฑ์ {{ stats.pm25_threshold }} µg/m³ รวม <span class="font-semibold text-rose-700">{{ stats.pm25_exceed_days }}</span> สถานี-วัน ({{ stats.pm25_exceed_calendar_days }} วันปฏิทิน)
+            </p>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">ความสมบูรณ์ของข้อมูลรายวัน</p>
+            <div class="mt-2 flex items-baseline space-x-2">
+                <span class="text-2xl font-extrabold text-emerald-600">{{ stats.completeness_pct|floatformat:1 }}%</span>
+                <span class="text-xs text-slate-500">({{ stats.daily_count }} / {{ stats.expected_days_total }} แถว)</span>
+            </div>
+            <p class="mt-1 text-xs text-slate-500">
+                ขาดข้อมูลทั้งวัน <span class="font-semibold text-amber-700">{{ stats.missing_days_total }}</span> วัน · ค่า -999 แปลงเป็น None <span class="font-semibold text-amber-700">{{ stats.missing_values_total }}</span> จุด
+            </p>
+        </div>
+    </div>
+
+    <!-- 3. แผนที่สถานีตรวจอากาศ Leaflet + ตารางสรุปเปรียบเทียบทั้ง 4 สถานี -->
+    <div id="weather-map-section" class="grid grid-cols-1 xl:grid-cols-12 gap-6">
+        <div class="xl:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col">
+            <div class="mb-3 flex items-center justify-between">
+                <div>
+                    <h2 class="text-base font-bold text-slate-900">1. แผนที่ที่ตั้งสถานีตรวจอากาศทั้ง {{ stats.station_count }} แห่ง</h2>
+                    <p class="text-xs text-slate-500 mt-0.5">คลิกหมุดบนแผนที่หรือปุ่มในตารางเพื่อดูสถิติรายสถานี</p>
+                </div>
+                <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800">
+                    มีเซนเซอร์ PM2.5 ครบทุกแห่ง
+                </span>
+            </div>
+            <div id="weather-map" class="w-full h-80 xl:h-full min-h-[320px] rounded-xl border border-slate-200 overflow-hidden"></div>
+        </div>
+
+        <div class="xl:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <div class="mb-4">
+                <h2 class="text-base font-bold text-slate-900">2. สรุปสถิติสภาพอากาศและคุณภาพข้อมูลแยกรายสถานี (ปี {{ report.year }})</h2>
+                <p class="text-xs text-slate-500 mt-0.5">
+                    สถานี <span class="font-mono font-semibold text-slate-700">ST376 (เมืองอุบลฯ)</span> และ <span class="font-mono font-semibold text-slate-700">ST135 (วารินชำราบ)</span> ตั้งอยู่ใกล้เขตเมืองและทำเลห้องเช่ามากที่สุด
+                </p>
+            </div>
+
+            <div class="overflow-x-auto rounded-xl border border-slate-200">
+                <table class="w-full text-left border-collapse text-xs sm:text-sm">
+                    <thead>
+                        <tr class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
+                            <th class="p-3">รหัส / สถานี</th>
+                            <th class="p-3 text-right">อุณหภูมิเฉลี่ย</th>
+                            <th class="p-3 text-right">ฝนสะสมทั้งปี</th>
+                            <th class="p-3 text-right">PM2.5 เฉลี่ย (สูงสุด)</th>
+                            <th class="p-3 text-right">วันข้อมูลครบ</th>
+                            <th class="p-3 text-center">แผนที่ / กราฟ</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                        {% for s in stations_summary %}
+                        <tr class="hover:bg-slate-50 transition">
+                            <td class="p-3">
+                                <div class="flex items-center gap-1.5 flex-wrap">
+                                    <span class="font-mono font-bold text-slate-900">{{ s.station_id }}</span>
+                                    <span class="font-medium text-slate-800">อ.{{ s.district_th }}</span>
+                                    {% if s.station_id == "ST376" or s.station_id == "ST135" %}
+                                    <span class="inline-flex px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-100 text-indigo-800">
+                                        ใกล้โซนห้องเช่า
+                                    </span>
+                                    {% endif %}
+                                </div>
+                                <span class="text-[11px] text-slate-400 block mt-0.5">
+                                    {% if s.elevation_m is not None %}สูง {{ s.elevation_m|floatformat:0 }} ม. · {% endif %}เปิด {{ s.opened_date }}
+                                </span>
+                            </td>
+                            <td class="p-3 text-right font-mono text-slate-700">
+                                {% if s.avg_temp_max is not None %}<span class="font-semibold text-orange-600">{{ s.avg_temp_max|floatformat:1 }}°</span>{% else %}-{% endif %} / {% if s.avg_temp_min is not None %}{{ s.avg_temp_min|floatformat:1 }}°{% else %}-{% endif %}
+                            </td>
+                            <td class="p-3 text-right font-mono">
+                                {% if s.total_rain_mm is not None %}<span class="font-bold text-blue-700">{{ s.total_rain_mm|floatformat:1 }} มม.</span>{% else %}<span class="text-slate-400">-</span>{% endif %}
+                                <span class="block text-[11px] text-slate-400">{{ s.rainy_days }} วันฝนตก</span>
+                            </td>
+                            <td class="p-3 text-right font-mono">
+                                {% if s.avg_pm25 is not None %}
+                                <span class="font-bold text-rose-700">{{ s.avg_pm25|floatformat:1 }}</span>
+                                <span class="text-slate-400 text-xs">({{ s.max_pm25|floatformat:1 }})</span>
+                                {% else %}
+                                <span class="text-slate-400">-</span>
+                                {% endif %}
+                                <span class="block text-[11px] text-rose-600">เกินเกณฑ์ {{ s.pm25_exceed_days }} วัน</span>
+                            </td>
+                            <td class="p-3 text-right font-mono text-slate-700">
+                                {{ s.received_days }} / {{ s.expected_days }}
+                                <span class="block text-[11px] text-amber-700">ขาด {{ s.missing_days }} วัน · -999 ({{ s.missing_values_total }})</span>
+                            </td>
+                            <td class="p-3 text-center">
+                                <button
+                                    type="button"
+                                    data-focus-station="{{ s.station_id }}"
+                                    class="inline-flex items-center rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-semibold text-sky-800 hover:bg-sky-100 transition"
+                                >
+                                    ดูหมุด &amp; กราฟ
+                                </button>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- 4. โซนกราฟสำรวจข้อมูล EDA 4 มุมมอง (Grid 2x2 พร้อมปุ่มสลับสถานี) -->
+    <div id="weather-charts-section" class="space-y-4">
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+                <h2 class="text-base font-bold text-slate-900">3. กราฟวิเคราะห์ฤดูกาล อุณหภูมิ ปริมาณฝน และฝุ่น PM2.5 รายเดือน</h2>
+                <p class="text-xs text-slate-500 mt-0.5">เลือกดูค่าเฉลี่ยภาพรวมทั้งจังหวัด หรือเจาะจงรายสถานีตรวจอากาศ</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5" id="scope-buttons">
+                <button
+                    type="button"
+                    data-scope="ALL"
+                    class="scope-btn rounded-lg px-3 py-1.5 text-xs font-semibold bg-slate-900 text-white shadow-sm transition"
+                >
+                    ทั้งจังหวัด (เฉลี่ย 4 สถานี)
+                </button>
+                {% for s in stations_summary %}
+                <button
+                    type="button"
+                    data-scope="{{ s.station_id }}"
+                    class="scope-btn rounded-lg px-3 py-1.5 text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition"
+                >
+                    {{ s.station_id }} ({{ s.district_th }})
+                </button>
+                {% endfor %}
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <!-- Chart 1: Monthly Temp Max/Min -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                <div class="mb-3">
+                    <h3 class="text-base font-bold text-slate-900">3.1 แนวโน้มอุณหภูมิสูงสุด–ต่ำสุดเฉลี่ยรายเดือน (°C)</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">ประเมินภาระระบบทำความเย็นและการจัดเก็บอาหารพรีเมียมในฤดูร้อน (มี.ค.–พ.ค.)</p>
+                </div>
+                <div class="h-72">
+                    <canvas id="tempMonthlyChart"></canvas>
+                </div>
+            </div>
+
+            <!-- Chart 2: Monthly Rainfall & Rainy Days -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                <div class="mb-3">
+                    <h3 class="text-base font-bold text-slate-900">3.2 ปริมาณฝนและจำนวนวันฝนตกรายเดือน</h3>
+                    <p id="rain-chart-subtitle" class="text-xs text-slate-500 mt-0.5">
+                        ฝนสะสมเฉลี่ยต่อสถานี (มม.) เทียบจำนวนวันฝนตก — ช่วงมรสุม ก.ค.–ส.ค. ต้องเน้นที่จอดรถสะดวกและคุมความชื้น
+                    </p>
+                </div>
+                <div class="h-72">
+                    <canvas id="rainMonthlyChart"></canvas>
+                </div>
+            </div>
+
+            <!-- Chart 3: Monthly PM2.5 vs Thai Standard -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                <div class="mb-3">
+                    <h3 class="text-base font-bold text-slate-900">3.3 ค่าฝุ่น PM2.5 เฉลี่ยรายเดือน เทียบเกณฑ์มาตรฐานไทย ({{ stats.pm25_threshold }} µg/m³)</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">
+                        สีแดง/ส้มคือเดือนที่ค่าเฉลี่ยเกินเกณฑ์มาตรฐาน (ก.พ.–เม.ย.) เหมาะจัดโปรโมชันสินค้าสุขภาพและบริการส่งถึงบ้าน
+                    </p>
+                </div>
+                <div class="h-72">
+                    <canvas id="pm25MonthlyChart"></canvas>
+                </div>
+            </div>
+
+            <!-- Chart 4: Station Comparison -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                <div class="mb-3">
+                    <h3 class="text-base font-bold text-slate-900">3.4 เปรียบเทียบปริมาณฝนสะสมทั้งปีและฝุ่น PM2.5 เฉลี่ยทั้ง 4 สถานี</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">
+                        เปรียบเทียบความต่างเชิงพื้นที่ระหว่างเขตเมือง/วารินชำราบ กับอำเภอเดชอุดมและโขงเจียม
+                    </p>
+                </div>
+                <div class="h-72">
+                    <canvas id="stationCompareChart"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 5. รายงานปัญหาคุณภาพข้อมูล (Data Quality Report) -->
+    <div class="bg-white rounded-2xl border border-amber-200 p-6 shadow-sm space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+                <h2 class="text-lg font-bold text-slate-900">
+                    4. รายงานปัญหาคุณภาพข้อมูลและการจัดการ (Data Quality Report)
+                </h2>
+                <p class="text-xs text-slate-500 mt-0.5">
+                    สรุปความผิดปกติจากต้นทาง <span class="font-mono">sim-weather</span> และแนวทางป้องกันข้อมูลเพี้ยนตามกฎโครงการ
+                </p>
+            </div>
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-900">
+                พบวันขาดหาย {{ stats.missing_days_total }} วัน · ค่า -999 จำนวน {{ stats.missing_values_total }} จุด
+            </span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs sm:text-sm">
+            <div class="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-1.5">
+                <div class="font-bold text-slate-900">1) วันที่สถานีไม่ส่งข้อมูลเลย (Missing Days = {{ stats.missing_days_total }} วัน)</div>
+                <p class="text-slate-600 leading-relaxed">
+                    API ต้นทางจะไม่สร้างแถวข้อมูลในวันที่ขาดการติดต่อ (เช่น <span class="font-mono">ST135</span> ขาด 10 วัน, <span class="font-mono">ST376</span> ขาด 10 วัน, <span class="font-mono">ST278</span> ขาด 6 วัน, <span class="font-mono">ST320</span> ขาด 4 วัน) ระบบจึงบันทึกไว้ใน <span class="font-mono">WeatherSyncMeta.quality</span> โดย<strong>ไม่เติมค่าเฉลี่ยหรือเลข 0 ปลอม</strong>
+                </p>
+            </div>
+            <div class="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-1.5">
+                <div class="font-bold text-slate-900">2) รหัสค่าที่เซนเซอร์วัดไม่ได้ (-999 Sentinel = {{ stats.missing_values_total }} จุด)</div>
+                <p class="text-slate-600 leading-relaxed">
+                    ฟิลด์ที่วัดค่าไม่ได้ถูกส่งมาจาก API เป็นตัวเลข <span class="font-mono font-semibold text-rose-700">-999</span> แทนที่จะเป็น <span class="font-mono">null</span> (พบใน <span class="font-mono">pm25_ugm3</span> รวม 11 ครั้ง) ระบบแปลงเป็น <span class="font-mono">None</span> ใน Pydantic ทันทีและตัดออกจากตัวหารค่าเฉลี่ยทุกจุด
+                </p>
+            </div>
+        </div>
+
+        {% if quality_issues %}
+        <details class="group rounded-xl border border-slate-200 bg-white">
+            <summary class="cursor-pointer select-none px-4 py-3 text-xs sm:text-sm font-semibold text-slate-800 flex items-center justify-between hover:bg-slate-50 rounded-xl">
+                <span>คลิกเพื่อดูรายการวันที่ขาดหายและปัญหาคุณภาพข้อมูลทั้งหมด ({{ quality_issues|length }} รายการ)</span>
+                <span class="text-slate-400 group-open:rotate-180 transition-transform">▼</span>
+            </summary>
+            <div class="px-4 pb-4 pt-2 max-h-72 overflow-y-auto border-t border-slate-100">
+                <table class="w-full text-left border-collapse text-xs">
+                    <thead>
+                        <tr class="text-slate-500 border-b border-slate-200">
+                            <th class="py-2 pr-3">สถานี</th>
+                            <th class="py-2 px-3">อำเภอ</th>
+                            <th class="py-2 px-3">วันที่</th>
+                            <th class="py-2 px-3">ประเภทปัญหา</th>
+                            <th class="py-2 pl-3">การจัดการ</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                        {% for item in quality_issues %}
+                        <tr>
+                            <td class="py-2 pr-3 font-mono font-bold text-slate-800">{{ item.station_id }}</td>
+                            <td class="py-2 px-3 text-slate-700">{{ item.district_th }}</td>
+                            <td class="py-2 px-3 font-mono text-slate-700">{{ item.obs_date }}</td>
+                            <td class="py-2 px-3">
+                                <span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-100 text-amber-800">
+                                    {{ item.issue_label }}
+                                </span>
+                            </td>
+                            <td class="py-2 pl-3 text-slate-600">{{ item.detail }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </details>
+        {% endif %}
+    </div>
+
+    <!-- 6. ตารางสำรวจข้อมูลอากาศรายวัน (กรอง + เรียงลำดับ + แบ่งหน้า) -->
+    <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-5">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+                <h2 class="text-lg font-bold text-slate-900">5. ตารางสำรวจค่าตรวจวัดอากาศรายวัน ({{ stats.daily_count }} แถว)</h2>
+                <p class="text-xs text-slate-500 mt-0.5">
+                    กรองตามสถานี เดือน หรือวันวิกฤตฝุ่น/ฝน และคลิกที่หัวตารางเพื่อจัดเรียง (ค่าที่วัดไม่ได้จะแสดงป้ายเตือนและอยู่ท้ายลำดับเสมอ)
+                </p>
+            </div>
+            <div class="text-xs text-slate-600 font-medium">
+                แสดง <span id="daily-range-label" class="font-bold text-slate-900">-</span> จาก <span id="daily-total-count" class="font-bold text-slate-900">{{ stats.daily_count }}</span> รายการ
+            </div>
+        </div>
+
+        <!-- Filter Controls -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200/80">
+            <div class="lg:col-span-3">
+                <label for="filter-station" class="block text-xs font-semibold text-slate-600 mb-1">สถานีตรวจอากาศ</label>
+                <select id="filter-station" class="w-full rounded-lg border-slate-300 bg-white text-xs sm:text-sm text-slate-800 focus:border-blue-500 focus:ring-blue-500">
+                    <option value="ALL">ทุกสถานี ({{ stats.station_count }} แห่ง)</option>
+                    {% for s in stations_summary %}
+                    <option value="{{ s.station_id }}">{{ s.station_id }} - อ.{{ s.district_th }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="lg:col-span-3">
+                <label for="filter-month" class="block text-xs font-semibold text-slate-600 mb-1">เดือน (ปี {{ report.year }})</label>
+                <select id="filter-month" class="w-full rounded-lg border-slate-300 bg-white text-xs sm:text-sm text-slate-800 focus:border-blue-500 focus:ring-blue-500">
+                    <option value="ALL">ทุกเดือน (ม.ค.–ธ.ค.)</option>
+                    {% for m in months_choices %}
+                    <option value="{{ m.num }}">{{ m.num }} - {{ m.label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="lg:col-span-4">
+                <label for="filter-condition" class="block text-xs font-semibold text-slate-600 mb-1">เงื่อนไขสภาพอากาศ / คุณภาพข้อมูล</label>
+                <select id="filter-condition" class="w-full rounded-lg border-slate-300 bg-white text-xs sm:text-sm text-slate-800 focus:border-blue-500 focus:ring-blue-500">
+                    <option value="ALL">แสดงทุกเงื่อนไข</option>
+                    <option value="pm25_exceed">เฉพาะวันฝุ่น PM2.5 เกิน {{ stats.pm25_threshold }} µg/m³</option>
+                    <option value="rainy">เฉพาะวันที่มีฝนตก (&gt; 0 มม.)</option>
+                    <option value="missing_val">เฉพาะวันที่มีค่าเซนเซอร์วัดไม่ได้ (-999)</option>
+                </select>
+            </div>
+            <div class="lg:col-span-2 flex items-end">
+                <button
+                    id="filter-reset"
+                    type="button"
+                    class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
+                >
+                    ล้างตัวกรอง
+                </button>
+            </div>
+        </div>
+
+        <!-- Daily Table -->
+        <div class="overflow-x-auto rounded-xl border border-slate-200">
+            <table class="w-full text-left border-collapse text-xs sm:text-sm">
+                <thead>
+                    <tr class="bg-slate-100/80 border-b border-slate-200 text-slate-600 font-semibold select-none">
+                        <th data-sort="obs_date" class="p-3 cursor-pointer hover:text-slate-900">วันที่ ↕</th>
+                        <th data-sort="station_id" class="p-3 cursor-pointer hover:text-slate-900">สถานี / อำเภอ ↕</th>
+                        <th data-sort="temp_max_c" class="p-3 text-right cursor-pointer hover:text-slate-900">สูงสุด (°C) ↕</th>
+                        <th data-sort="temp_min_c" class="p-3 text-right cursor-pointer hover:text-slate-900">ต่ำสุด (°C) ↕</th>
+                        <th data-sort="rainfall_mm" class="p-3 text-right cursor-pointer hover:text-slate-900">ปริมาณฝน (มม.) ↕</th>
+                        <th data-sort="pm25_ugm3" class="p-3 text-right cursor-pointer hover:text-slate-900">ฝุ่น PM2.5 (µg/m³) ↕</th>
+                    </tr>
+                </thead>
+                <tbody id="daily-tbody" class="divide-y divide-slate-100"></tbody>
+            </table>
+        </div>
+
+        <!-- Pagination Controls -->
+        <div class="flex items-center justify-between pt-1 text-xs">
+            <span id="page-indicator" class="text-slate-500 font-medium">หน้า 1 / 1</span>
+            <div class="flex items-center space-x-2">
+                <button
+                    id="page-prev"
+                    type="button"
+                    class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                >
+                    ← ก่อนหน้า
+                </button>
+                <button
+                    id="page-next"
+                    type="button"
+                    class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                >
+                    ถัดไป →
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Safe JSON Data Payloads -->
+    {{ stations_summary|json_script:"weather-stations-data" }}
+    {{ charts_payload|json_script:"weather-charts-data" }}
+    {{ daily_payload|json_script:"weather-daily-data" }}
+    {% endif %}
+</div>
+
+{% if report and stats %}
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<script>
+    document.addEventListener("DOMContentLoaded", function () {
+        const stationsData = JSON.parse(document.getElementById("weather-stations-data").textContent);
+        const chartsData = JSON.parse(document.getElementById("weather-charts-data").textContent);
+        const dailyData = JSON.parse(document.getElementById("weather-daily-data").textContent);
+
+        const fontFamily = "'IBM Plex Sans Thai', 'Prompt', sans-serif";
+        Chart.defaults.font.family = fontFamily;
+        Chart.defaults.color = "#475569";
+
+        function escapeHtml(value) {
+            return String(value ?? "")
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;")
+                .replace(/'/g, "&#39;");
+        }
+
+        // -------------------------------------------------------------------
+        // 1. แผนที่ Leaflet แสดงสถานีตรวจอากาศทั้ง 4 แห่ง
+        // -------------------------------------------------------------------
+        const mapEl = document.getElementById("weather-map");
+        const markersById = {};
+        let map = null;
+
+        if (mapEl && typeof L !== "undefined" && stationsData.length > 0) {
+            map = L.map(mapEl).setView([15.22, 105.05], 9);
+            L.tileLayer(
+                "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+                {
+                    maxZoom: 18,
+                    attribution: "Tiles &copy; Esri",
+                }
+            ).addTo(map);
+
+            const bounds = [];
+            stationsData.forEach(st => {
+                const isUrbanZone = st.station_id === "ST376" || st.station_id === "ST135";
+                const color = isUrbanZone ? "#2563eb" : "#0d9488";
+                const marker = L.circleMarker([st.latitude, st.longitude], {
+                    radius: isUrbanZone ? 10 : 8,
+                    fillColor: color,
+                    color: "#ffffff",
+                    weight: 2.5,
+                    opacity: 1,
+                    fillOpacity: 0.9,
+                }).addTo(map);
+
+                const popupHtml = `
+                    <div style="min-width: 210px; font-size: 12px; line-height: 1.5;">
+                        <div style="font-weight: 700; color: #0f172a; font-size: 13px;">
+                            ${escapeHtml(st.station_id)} · ${escapeHtml(st.station_name)}
+                        </div>
+                        <div style="color: #64748b; margin-bottom: 6px;">
+                            อ.${escapeHtml(st.district_th)}${st.elevation_m !== null && st.elevation_m !== undefined ? " · ความสูง " + Number(st.elevation_m).toFixed(0) + " ม." : ""}
+                        </div>
+                        <div>🌡️ สูงสุดเฉลี่ย: <b>${st.avg_temp_max !== null ? Number(st.avg_temp_max).toFixed(1) + "°C" : "-"}</b></div>
+                        <div>🌧️ ฝนสะสมทั้งปี: <b>${st.total_rain_mm !== null ? Number(st.total_rain_mm).toFixed(1) + " มม." : "-"}</b> (${Number(st.rainy_days)} วัน)</div>
+                        <div>😷 PM2.5 เฉลี่ย: <b>${st.avg_pm25 !== null ? Number(st.avg_pm25).toFixed(1) + " µg/m³" : "-"}</b> (เกินเกณฑ์ ${Number(st.pm25_exceed_days)} วัน)</div>
+                        <div style="margin-top: 4px; color: #b45309; font-size: 11px;">
+                            ข้อมูลครบ ${Number(st.received_days)}/${Number(st.expected_days)} วัน (ขาด ${Number(st.missing_days)} วัน)
+                        </div>
+                    </div>
+                `;
+                marker.bindPopup(popupHtml);
+                markersById[st.station_id] = marker;
+                bounds.push([st.latitude, st.longitude]);
+            });
+
+            if (bounds.length > 0) {
+                map.fitBounds(bounds, { padding: [36, 36], maxZoom: 11 });
+            }
+        }
+
+        // -------------------------------------------------------------------
+        // 2. กราฟ Chart.js ทั้ง 4 มุมมอง พร้อมปุ่มสลับ Scope
+        // -------------------------------------------------------------------
+        let currentScope = "ALL";
+        const pm25Threshold = Number(chartsData.pm25_threshold || 37.5);
+        const monthLabels = chartsData.labels || [];
+
+        const initialSeries = chartsData.scopes["ALL"];
+
+        // 2.1 Temp Monthly Chart
+        const tempChart = new Chart(document.getElementById("tempMonthlyChart"), {
+            type: "line",
+            data: {
+                labels: monthLabels,
+                datasets: [
+                    {
+                        label: "อุณหภูมิสูงสุดเฉลี่ย (°C)",
+                        data: initialSeries.avg_temp_max,
+                        borderColor: "#ea580c",
+                        backgroundColor: "rgba(234, 88, 12, 0.12)",
+                        borderWidth: 2.5,
+                        pointRadius: 3.5,
+                        tension: 0.3,
+                        fill: false,
+                        spanGaps: false,
+                    },
+                    {
+                        label: "อุณหภูมิต่ำสุดเฉลี่ย (°C)",
+                        data: initialSeries.avg_temp_min,
+                        borderColor: "#0284c7",
+                        backgroundColor: "rgba(2, 132, 199, 0.10)",
+                        borderWidth: 2.5,
+                        pointRadius: 3.5,
+                        tension: 0.3,
+                        fill: false,
+                        spanGaps: false,
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: "index", intersect: false },
+                scales: {
+                    y: {
+                        suggestedMin: 15,
+                        suggestedMax: 40,
+                        ticks: { callback: v => v + "°C" },
+                    },
+                },
+            },
+        });
+
+        // 2.2 Rain Monthly Chart
+        const rainChart = new Chart(document.getElementById("rainMonthlyChart"), {
+            type: "bar",
+            data: {
+                labels: monthLabels,
+                datasets: [
+                    {
+                        label: "ปริมาณฝน (มม.)",
+                        data: initialSeries.total_rain_mm,
+                        backgroundColor: "rgba(37, 99, 235, 0.78)",
+                        borderRadius: 6,
+                        yAxisID: "yRain",
+                    },
+                    {
+                        type: "line",
+                        label: "จำนวนวันฝนตก (วัน)",
+                        data: initialSeries.rainy_days,
+                        borderColor: "#0f766e",
+                        backgroundColor: "#0f766e",
+                        borderWidth: 2.5,
+                        pointRadius: 3,
+                        tension: 0.3,
+                        spanGaps: false,
+                        yAxisID: "yDays",
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: "index", intersect: false },
+                scales: {
+                    yRain: {
+                        type: "linear",
+                        position: "left",
+                        beginAtZero: true,
+                        ticks: { callback: v => v + " มม." },
+                    },
+                    yDays: {
+                        type: "linear",
+                        position: "right",
+                        beginAtZero: true,
+                        grid: { drawOnChartArea: false },
+                        ticks: { callback: v => v + " วัน" },
+                    },
+                },
+            },
+        });
+
+        function pm25Colors(values) {
+            return (values || []).map(v => {
+                if (v === null || v === undefined) return "rgba(148, 163, 184, 0.4)";
+                return Number(v) > pm25Threshold
+                    ? "rgba(225, 29, 72, 0.82)"
+                    : "rgba(16, 185, 129, 0.78)";
+            });
+        }
+
+        // 2.3 PM2.5 Monthly Chart vs Threshold
+        const pm25Chart = new Chart(document.getElementById("pm25MonthlyChart"), {
+            type: "bar",
+            data: {
+                labels: monthLabels,
+                datasets: [
+                    {
+                        label: "ค่าฝุ่น PM2.5 เฉลี่ย (µg/m³)",
+                        data: initialSeries.avg_pm25,
+                        backgroundColor: pm25Colors(initialSeries.avg_pm25),
+                        borderRadius: 6,
+                        order: 2,
+                    },
+                    {
+                        type: "line",
+                        label: `เกณฑ์มาตรฐานไทย (${pm25Threshold} µg/m³)`,
+                        data: monthLabels.map(() => pm25Threshold),
+                        borderColor: "#be123c",
+                        borderWidth: 2,
+                        borderDash: [6, 4],
+                        pointRadius: 0,
+                        fill: false,
+                        order: 1,
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: "index", intersect: false },
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        ticks: { callback: v => v + " µg/m³" },
+                    },
+                },
+            },
+        });
+
+        // 2.4 Station Comparison Chart
+        new Chart(document.getElementById("stationCompareChart"), {
+            type: "bar",
+            data: {
+                labels: chartsData.station_compare.labels,
+                datasets: [
+                    {
+                        label: "ฝนสะสมทั้งปี (มม.)",
+                        data: chartsData.station_compare.total_rain_mm,
+                        backgroundColor: "rgba(37, 99, 235, 0.78)",
+                        borderRadius: 6,
+                        yAxisID: "yRain",
+                    },
+                    {
+                        type: "line",
+                        label: "PM2.5 เฉลี่ยทั้งปี (µg/m³)",
+                        data: chartsData.station_compare.avg_pm25,
+                        borderColor: "#e11d48",
+                        backgroundColor: "#e11d48",
+                        borderWidth: 2.5,
+                        pointRadius: 4.5,
+                        yAxisID: "yPm",
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: "index", intersect: false },
+                scales: {
+                    yRain: {
+                        type: "linear",
+                        position: "left",
+                        beginAtZero: true,
+                        ticks: { callback: v => v + " มม." },
+                    },
+                    yPm: {
+                        type: "linear",
+                        position: "right",
+                        beginAtZero: true,
+                        suggestedMax: 40,
+                        grid: { drawOnChartArea: false },
+                        ticks: { callback: v => v + " µg/m³" },
+                    },
+                },
+            },
+        });
+
+        function applyScope(scopeKey) {
+            const series = chartsData.scopes[scopeKey];
+            if (!series) return;
+            currentScope = scopeKey;
+
+            document.querySelectorAll(".scope-btn").forEach(btn => {
+                const active = btn.getAttribute("data-scope") === scopeKey;
+                btn.className = active
+                    ? "scope-btn rounded-lg px-3 py-1.5 text-xs font-semibold bg-slate-900 text-white shadow-sm transition"
+                    : "scope-btn rounded-lg px-3 py-1.5 text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition";
+            });
+
+            const rainSubEl = document.getElementById("rain-chart-subtitle");
+            if (rainSubEl) {
+                rainSubEl.textContent = scopeKey === "ALL"
+                    ? "ฝนสะสมเฉลี่ยต่อสถานี (มม.) เทียบจำนวนวันฝนตกเฉลี่ย — ช่วงมรสุม ก.ค.–ส.ค. ฝนชุกที่สุด"
+                    : `ฝนสะสมรายเดือนของสถานี ${scopeKey} (มม.) เทียบจำนวนวันฝนตกจริงในแต่ละเดือน`;
+            }
+
+            tempChart.data.datasets[0].data = series.avg_temp_max;
+            tempChart.data.datasets[1].data = series.avg_temp_min;
+            tempChart.update();
+
+            rainChart.data.datasets[0].data = series.total_rain_mm;
+            rainChart.data.datasets[1].data = series.rainy_days;
+            rainChart.update();
+
+            pm25Chart.data.datasets[0].data = series.avg_pm25;
+            pm25Chart.data.datasets[0].backgroundColor = pm25Colors(series.avg_pm25);
+            pm25Chart.update();
+        }
+
+        document.querySelectorAll(".scope-btn").forEach(btn => {
+            btn.addEventListener("click", function () {
+                applyScope(btn.getAttribute("data-scope"));
+            });
+        });
+
+        document.querySelectorAll("[data-focus-station]").forEach(btn => {
+            btn.addEventListener("click", function () {
+                const sid = btn.getAttribute("data-focus-station");
+                const marker = markersById[sid];
+                if (map && marker) {
+                    map.setView(marker.getLatLng(), 12, { animate: true });
+                    marker.openPopup();
+                }
+                applyScope(sid);
+            });
+        });
+
+        // -------------------------------------------------------------------
+        // 3. ตารางสำรวจข้อมูลรายวัน (กรอง + เรียงลำดับ null-last + แบ่งหน้าละ 50 แถว)
+        // -------------------------------------------------------------------
+        const PAGE_SIZE = 50;
+        let sortKey = "obs_date";
+        let sortDir = "desc";
+        let currentPage = 1;
+
+        const filterStationEl = document.getElementById("filter-station");
+        const filterMonthEl = document.getElementById("filter-month");
+        const filterCondEl = document.getElementById("filter-condition");
+        const resetBtnEl = document.getElementById("filter-reset");
+        const tbodyEl = document.getElementById("daily-tbody");
+        const rangeLabelEl = document.getElementById("daily-range-label");
+        const totalCountEl = document.getElementById("daily-total-count");
+        const pageIndEl = document.getElementById("page-indicator");
+        const prevBtnEl = document.getElementById("page-prev");
+        const nextBtnEl = document.getElementById("page-next");
+
+        const headerTitles = {
+            obs_date: "วันที่",
+            station_id: "สถานี / อำเภอ",
+            temp_max_c: "สูงสุด (°C)",
+            temp_min_c: "ต่ำสุด (°C)",
+            rainfall_mm: "ปริมาณฝน (มม.)",
+            pm25_ugm3: "ฝุ่น PM2.5 (µg/m³)",
+        };
+
+        function updateSortHeaders() {
+            document.querySelectorAll("th[data-sort]").forEach(th => {
+                const key = th.getAttribute("data-sort");
+                const base = headerTitles[key] || key;
+                if (key === sortKey) {
+                    th.textContent = `${base} ${sortDir === "asc" ? "↑" : "↓"}`;
+                } else {
+                    th.textContent = `${base} ↕`;
+                }
+            });
+        }
+
+        function formatMetricCell(val, suffix, highlightClass) {
+            if (val === null || val === undefined) {
+                return `<span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800">วัดไม่ได้ (-999)</span>`;
+            }
+            const formatted = Number(val).toFixed(1) + suffix;
+            return `<span class="${highlightClass || "text-slate-700"}">${formatted}</span>`;
+        }
+
+        function getFilteredAndSorted() {
+            const stVal = filterStationEl ? filterStationEl.value : "ALL";
+            const mVal = filterMonthEl ? filterMonthEl.value : "ALL";
+            const condVal = filterCondEl ? filterCondEl.value : "ALL";
+
+            const rows = dailyData.filter(r => {
+                if (stVal !== "ALL" && r.station_id !== stVal) return false;
+                if (mVal !== "ALL" && Number(r.month) !== Number(mVal)) return false;
+                if (condVal === "pm25_exceed" && !r.is_pm25_exceed) return false;
+                if (condVal === "rainy" && !r.is_rainy) return false;
+                if (condVal === "missing_val" && !r.has_missing_value) return false;
+                return true;
+            });
+
+            rows.sort((a, b) => {
+                const av = a[sortKey];
+                const bv = b[sortKey];
+                const aNull = av === null || av === undefined;
+                const bNull = bv === null || bv === undefined;
+                // ให้ค่า null อยู่ท้ายสุดเสมอไม่ว่าจะเรียง asc หรือ desc
+                if (aNull && bNull) return a.obs_date.localeCompare(b.obs_date);
+                if (aNull) return 1;
+                if (bNull) return -1;
+
+                let cmp = 0;
+                if (sortKey === "obs_date" || sortKey === "station_id") {
+                    cmp = String(av).localeCompare(String(bv));
+                } else {
+                    cmp = Number(av) - Number(bv);
+                }
+                if (cmp === 0) {
+                    cmp = String(a.obs_date).localeCompare(String(b.obs_date));
+                }
+                return sortDir === "asc" ? cmp : -cmp;
+            });
+
+            return rows;
+        }
+
+        function renderDailyTable() {
+            updateSortHeaders();
+            const rows = getFilteredAndSorted();
+            const total = rows.length;
+            const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+            if (currentPage > totalPages) currentPage = totalPages;
+            if (currentPage < 1) currentPage = 1;
+
+            const startIdx = (currentPage - 1) * PAGE_SIZE;
+            const pageRows = rows.slice(startIdx, startIdx + PAGE_SIZE);
+
+            if (totalCountEl) totalCountEl.textContent = total.toLocaleString();
+            if (rangeLabelEl) {
+                rangeLabelEl.textContent = total === 0
+                    ? "0"
+                    : `${(startIdx + 1).toLocaleString()}–${(startIdx + pageRows.length).toLocaleString()}`;
+            }
+            if (pageIndEl) pageIndEl.textContent = `หน้า ${currentPage} / ${totalPages}`;
+            if (prevBtnEl) prevBtnEl.disabled = currentPage <= 1;
+            if (nextBtnEl) nextBtnEl.disabled = currentPage >= totalPages;
+
+            if (!tbodyEl) return;
+            if (pageRows.length === 0) {
+                tbodyEl.innerHTML = `
+                    <tr>
+                        <td colspan="6" class="p-8 text-center text-slate-500 text-sm">
+                            ไม่พบรายการตรวจวัดที่ตรงกับเงื่อนไขตัวกรอง
+                        </td>
+                    </tr>
+                `;
+                return;
+            }
+
+            tbodyEl.innerHTML = pageRows.map(r => {
+                const pmClass = r.is_pm25_exceed
+                    ? "font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded-md"
+                    : "font-semibold text-emerald-700";
+                const rainClass = r.is_rainy
+                    ? "font-semibold text-blue-700"
+                    : "text-slate-400";
+                return `
+                    <tr class="hover:bg-slate-50 transition">
+                        <td class="p-3 font-mono font-semibold text-slate-800">${escapeHtml(r.obs_date)}</td>
+                        <td class="p-3">
+                            <span class="font-mono font-bold text-slate-900">${escapeHtml(r.station_id)}</span>
+                            <span class="text-slate-600 ml-1">อ.${escapeHtml(r.district_th)}</span>
+                        </td>
+                        <td class="p-3 text-right font-mono">${formatMetricCell(r.temp_max_c, "°C", "font-semibold text-orange-600")}</td>
+                        <td class="p-3 text-right font-mono">${formatMetricCell(r.temp_min_c, "°C", "text-sky-700")}</td>
+                        <td class="p-3 text-right font-mono">${formatMetricCell(r.rainfall_mm, " มม.", rainClass)}</td>
+                        <td class="p-3 text-right font-mono">${formatMetricCell(r.pm25_ugm3, " µg/m³", pmClass)}</td>
+                    </tr>
+                `;
+            }).join("");
+        }
+
+        document.querySelectorAll("th[data-sort]").forEach(th => {
+            th.addEventListener("click", function () {
+                const key = th.getAttribute("data-sort");
+                if (sortKey === key) {
+                    sortDir = sortDir === "desc" ? "asc" : "desc";
+                } else {
+                    sortKey = key;
+                    sortDir = key === "station_id" ? "asc" : "desc";
+                }
+                currentPage = 1;
+                renderDailyTable();
+            });
+        });
+
+        [filterStationEl, filterMonthEl, filterCondEl].forEach(el => {
+            if (el) {
+                el.addEventListener("change", function () {
+                    currentPage = 1;
+                    renderDailyTable();
+                });
+            }
+        });
+
+        if (resetBtnEl) {
+            resetBtnEl.addEventListener("click", function () {
+                if (filterStationEl) filterStationEl.value = "ALL";
+                if (filterMonthEl) filterMonthEl.value = "ALL";
+                if (filterCondEl) filterCondEl.value = "ALL";
+                sortKey = "obs_date";
+                sortDir = "desc";
+                currentPage = 1;
+                renderDailyTable();
+            });
+        }
+
+        if (prevBtnEl) {
+            prevBtnEl.addEventListener("click", function () {
+                if (currentPage > 1) {
+                    currentPage -= 1;
+                    renderDailyTable();
+                }
+            });
+        }
+        if (nextBtnEl) {
+            nextBtnEl.addEventListener("click", function () {
+                currentPage += 1;
+                renderDailyTable();
+            });
+        }
+
+        renderDailyTable();
+    });
+</script>
+{% endif %}
+{% endblock %}
