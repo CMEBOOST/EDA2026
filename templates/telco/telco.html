@@ -1,0 +1,1010 @@
+{% extends "base.html" %}
+
+{% block title %}ความหนาแน่นผู้ใช้งานเสาสัญญาณมือถือ (Telco) - จ.อุบลราชธานี{% endblock %}
+
+{% block content %}
+<!-- Leaflet CSS -->
+<link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+/>
+
+<style>
+    .leaflet-container {
+        position: relative;
+        z-index: 0;
+        isolation: isolate;
+        font-family: inherit;
+    }
+</style>
+
+<div class="space-y-8">
+    <!-- 1. แถบสถานะแหล่งข้อมูล เวลาซิงค์ และปุ่มรีเฟรช -->
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+            {% if data_from == "api" %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
+                <span class="w-2 h-2 mr-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                แหล่งข้อมูล: สดจาก API (Gzip Feed Sync)
+            </span>
+            {% elif data_from == "cache" %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">
+                <span class="w-2 h-2 mr-1.5 rounded-full bg-blue-500"></span>
+                แหล่งข้อมูล: แคช (Cache)
+            </span>
+            {% elif data_from == "database" %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-indigo-100 text-indigo-800">
+                <span class="w-2 h-2 mr-1.5 rounded-full bg-indigo-500"></span>
+                แหล่งข้อมูล: ฐานข้อมูลในเครื่อง (SQLite)
+            </span>
+            {% else %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-rose-100 text-rose-800">
+                <span class="w-2 h-2 mr-1.5 rounded-full bg-rose-500"></span>
+                สถานะ: ดึงข้อมูลไม่สำเร็จ (Error)
+            </span>
+            {% endif %}
+
+            {% if report and report.synced_at %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-700">
+                ซิงค์ล่าสุด: {{ report.synced_at|date:"d/m/Y H:i:s" }} UTC
+            </span>
+            {% endif %}
+
+            {% if stats %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-800">
+                ปี {{ report.year }} · {{ stats.tower_count }} เสาสัญญาณ · {{ stats.fetched_files }} / {{ stats.expected_files }} ไฟล์ (.jsonl.gz)
+            </span>
+            {% endif %}
+        </div>
+
+        <a
+            href="{% url 'telco' %}?refresh=1"
+            class="inline-flex items-center rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 transition"
+        >
+            ↻ ซิงค์ข้อมูลใหม่จาก Telco API
+        </a>
+    </div>
+
+    <!-- Header & Breadcrumb -->
+    <div>
+        <nav class="mb-2 flex items-center space-x-2 text-sm text-slate-500">
+            <a href="/" class="hover:text-blue-600">หน้าหลัก</a>
+            <span>/</span>
+            <span class="text-slate-800 font-medium">ความหนาแน่นมือถือ (Telco Footfall)</span>
+        </nav>
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div>
+                <h1 class="text-2xl lg:text-3xl font-bold text-slate-900 tracking-tight">
+                    ความหนาแน่นผู้ใช้งานเสาสัญญาณมือถือรายชั่วโมง (Telco Footfall จ.อุบลราชธานี)
+                </h1>
+                <p class="mt-1 text-sm text-slate-600">
+                    วิเคราะห์ความเคลื่อนไหวของประชากรแฝงและผู้ใช้งานมือถือจริงรอบโซนทำเลตลอด 24 ชั่วโมง เพื่อแยกแยะย่านทำงานกลางวันกับย่านพักอาศัยยามเย็น
+                </p>
+            </div>
+            {% if stats %}
+            <div class="flex items-center space-x-2">
+                <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-violet-100 text-violet-900">
+                    <span class="w-2 h-2 mr-1.5 rounded-full bg-violet-500"></span>
+                    รหัสเสา CT{{ report.province_code }}xxxx · {{ stats.tower_count }} เสา
+                </span>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- กล่องแจ้งเตือน Error -->
+    {% if error_message %}
+    <div class="rounded-2xl border border-rose-200 bg-rose-50 p-6 shadow-sm">
+        <div class="flex items-start space-x-3">
+            <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-600 text-white font-bold text-sm">
+                !
+            </div>
+            <div class="space-y-2">
+                <h2 class="text-base font-bold text-rose-900">ไม่สามารถแสดงข้อมูลเสาสัญญาณมือถือได้ในขณะนี้</h2>
+                <p class="text-sm text-rose-800 leading-relaxed">{{ error_message }}</p>
+                <div class="pt-1">
+                    <a
+                        href="{% url 'telco' %}?refresh=1"
+                        class="inline-flex items-center rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 transition"
+                    >
+                        ลองซิงค์ข้อมูลใหม่อีกครั้ง
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    {% if report and stats %}
+    {% if report.upstream_warning %}
+    <div class="rounded-2xl border border-amber-300 bg-amber-50 p-4 shadow-sm">
+        <div class="flex items-start space-x-3">
+            <span class="text-amber-600 font-bold text-base">⚠️</span>
+            <div class="text-xs sm:text-sm text-amber-900 leading-relaxed">
+                <span class="font-bold">แจ้งเตือนแหล่งข้อมูลต้นทาง:</span>
+                {{ report.upstream_warning }}
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- 2. การ์ดบริบท Layer 2 + Quick Stats 4 ช่อง -->
+    <div class="rounded-2xl border border-violet-200/80 bg-gradient-to-r from-violet-50/80 to-indigo-50/40 p-5 shadow-sm">
+        <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+            <div class="space-y-1">
+                <div class="inline-flex items-center space-x-2">
+                    <span class="px-2.5 py-0.5 rounded-md text-xs font-bold bg-violet-700 text-white">Layer 2: Active Mobile Footfall</span>
+                    <span class="text-xs font-semibold text-violet-950">ข้อมูลความคึกคักของผู้คนในพื้นที่จริง (ไม่ปนในสูตรคะแนนหลัก)</span>
+                </div>
+                <p class="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                    เสาสัญญาณ <span class="font-mono font-semibold">CT34xxxx</span> ทั้ง {{ stats.tower_count }} ต้นกระจายตัวครอบคลุมรอบพื้นที่ทำเลห้องเช่า ช่วยยืนยันว่ามีผู้คนใช้งานอยู่ในบริเวณนั้นหนาแน่นช่วงเวลาใดของวัน เพื่อกำหนดเวลาเปิด–ปิดร้านและรอบจัดโปรโมชันสินค้าอาหารสดพรีเมียม
+                </p>
+            </div>
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-3 shrink-0 text-xs bg-white/90 rounded-xl p-3 border border-violet-100">
+                <div>
+                    <span class="text-slate-400 block">การแบ่งไฟล์ต้นทาง</span>
+                    <span class="font-semibold text-slate-800 font-mono">.jsonl.gz (UTC)</span>
+                </div>
+                <div>
+                    <span class="text-slate-400 block">เวลาที่ใช้แสดงผล</span>
+                    <span class="font-semibold text-violet-700 font-mono">เวลาไทย (+07:00)</span>
+                </div>
+                <div class="col-span-2 sm:col-span-1">
+                    <span class="text-slate-400 block">การปิดบังข้อมูลต่ำกว่าเกณฑ์</span>
+                    <span class="font-semibold text-amber-700 font-mono">active_users: null</span>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Quick Stats 4 Cards -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">ผู้ใช้งานรวมเฉลี่ยต่อชั่วโมง ({{ stats.tower_count }} เสา)</p>
+            <div class="mt-2 flex items-baseline space-x-2">
+                <span class="text-2xl font-extrabold text-violet-700">{% if stats.combined_avg_hourly_users is not None %}{{ stats.combined_avg_hourly_users|floatformat:0 }}{% else %}-{% endif %}</span>
+                <span class="text-xs text-slate-500 font-medium">คน/ชม.</span>
+            </div>
+            <p class="mt-1 text-xs text-slate-500">
+                สูงสุดรายชั่วโมงต่อเสา <span class="font-semibold text-slate-800">{% if stats.max_single_hour_users is not None %}{{ stats.max_single_hour_users|floatformat:0 }}{% else %}-{% endif %}</span> คน ({{ stats.max_single_hour_tower }})
+            </p>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">ช่วงเวลาผู้คนหนาแน่นสูงสุด</p>
+            <div class="mt-2 flex items-baseline space-x-2">
+                <span class="text-xl font-extrabold text-indigo-700">{{ stats.peak_hour_label }}</span>
+            </div>
+            <p class="mt-1 text-xs text-slate-500">
+                เฉลี่ยรวม <span class="font-semibold text-indigo-700">{% if stats.peak_hour_avg_users is not None %}{{ stats.peak_hour_avg_users|floatformat:0 }} คน/ชม.{% else %}-{% endif %}</span> ในชั่วโมงพีค
+            </p>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">เสาสัญญาณที่คึกคักที่สุด</p>
+            <div class="mt-2 flex items-baseline space-x-2">
+                <span class="text-2xl font-extrabold text-slate-900 font-mono">{{ stats.busiest_tower_id }}</span>
+            </div>
+            <p class="mt-1 text-xs text-slate-500">
+                ผู้ใช้งานเฉลี่ย <span class="font-semibold text-emerald-700">{% if stats.busiest_tower_avg_users is not None %}{{ stats.busiest_tower_avg_users|floatformat:1 }} คน/ชม.{% else %}-{% endif %}</span>
+            </p>
+        </div>
+
+        <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">ความสมบูรณ์ &amp; การปิดบังข้อมูล</p>
+            <div class="mt-2 flex items-baseline space-x-2">
+                <span class="text-2xl font-extrabold text-emerald-600">{{ stats.completeness_pct|floatformat:1 }}%</span>
+                <span class="text-xs text-slate-500">({{ stats.received_hours_total }} / {{ stats.expected_hours_total }})</span>
+            </div>
+            <p class="mt-1 text-xs text-slate-500">
+                ปิดบังค่า (null) <span class="font-semibold text-amber-700">{{ stats.suppressed_hours_total }}</span> ชม. · ขาดแถว <span class="font-semibold text-rose-700">{{ stats.missing_hours_total }}</span> ชม.
+            </p>
+        </div>
+    </div>
+
+    <!-- 3. แผนที่เสาสัญญาณ Leaflet + ตารางเปรียบเทียบทั้ง 4 เสา -->
+    <div id="telco-map-section" class="grid grid-cols-1 xl:grid-cols-12 gap-6">
+        <div class="xl:col-span-5 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm flex flex-col">
+            <div class="mb-3 flex items-center justify-between">
+                <div>
+                    <h2 class="text-base font-bold text-slate-900">1. แผนที่ตำแหน่งเสาสัญญาณมือถือ ({{ stats.tower_count }} ต้น)</h2>
+                    <p class="text-xs text-slate-500 mt-0.5">แยกสีหมุดตามเทคโนโลยี <span class="font-semibold text-violet-700">5G</span> และ <span class="font-semibold text-blue-700">4G</span></p>
+                </div>
+                <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-violet-100 text-violet-800">
+                    4G / 5G Coverage
+                </span>
+            </div>
+            <div id="telco-map" class="w-full h-80 xl:h-full min-h-[300px] rounded-xl border border-slate-200 overflow-hidden"></div>
+        </div>
+
+        <div class="xl:col-span-7 bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+            <div class="mb-4">
+                <h2 class="text-base font-bold text-slate-900">2. เปรียบเทียบผู้ใช้งานและคุณภาพข้อมูลรายเสาสัญญาณ (ปี {{ report.year }})</h2>
+                <p class="text-xs text-slate-500 mt-0.5">
+                    คลิกปุ่มด้านขวาเพื่อซูมไปยังเสาสัญญาณบนแผนที่และสลับกราฟดูพฤติกรรมรายชั่วโมงเฉพาะเสานั้น
+                </p>
+            </div>
+
+            <div class="overflow-x-auto rounded-xl border border-slate-200">
+                <table class="w-full text-left border-collapse text-xs sm:text-sm">
+                    <thead>
+                        <tr class="bg-slate-50 border-b border-slate-200 text-slate-600 font-semibold">
+                            <th class="p-3">รหัสเสา / ผู้ให้บริการ</th>
+                            <th class="p-3 text-right">เฉลี่ย (สูงสุด)</th>
+                            <th class="p-3 text-center">ชั่วโมงพีค</th>
+                            <th class="p-3 text-right">ชั่วโมงเปิดเผย / ปิดบัง</th>
+                            <th class="p-3 text-center">แผนที่ / กราฟ</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                        {% for t in towers_summary %}
+                        <tr class="hover:bg-slate-50 transition">
+                            <td class="p-3">
+                                <div class="flex items-center gap-1.5 flex-wrap">
+                                    <span class="font-mono font-bold text-slate-900">{{ t.tower_id }}</span>
+                                    <span class="inline-flex px-2 py-0.5 rounded-full text-[10px] font-bold {% if t.technology == '5G' %}bg-violet-100 text-violet-800{% else %}bg-blue-100 text-blue-800{% endif %}">
+                                        {{ t.technology }}
+                                    </span>
+                                    <span class="text-slate-700 font-medium">{{ t.operator }}</span>
+                                </div>
+                                <span class="text-[11px] text-slate-400 block mt-0.5">
+                                    เปิดใช้งาน {{ t.installed_date }} · ({{ t.latitude|floatformat:4 }}, {{ t.longitude|floatformat:4 }})
+                                </span>
+                            </td>
+                            <td class="p-3 text-right font-mono">
+                                {% if t.avg_active_users is not None %}
+                                <span class="font-bold text-violet-700">{{ t.avg_active_users|floatformat:1 }}</span>
+                                <span class="text-slate-400 text-xs">({{ t.peak_active_users|floatformat:0 }})</span>
+                                {% else %}-{% endif %}
+                                <span class="block text-[11px] text-slate-400">คน/ชม.</span>
+                            </td>
+                            <td class="p-3 text-center font-mono text-xs text-slate-700">
+                                {{ t.peak_hour_label }}
+                            </td>
+                            <td class="p-3 text-right font-mono text-slate-700">
+                                {{ t.valid_hours }} ชม.
+                                <span class="block text-[11px] text-amber-700">null {{ t.suppressed_hours }} · ขาด {{ t.missing_hours }}</span>
+                            </td>
+                            <td class="p-3 text-center">
+                                <button
+                                    type="button"
+                                    data-focus-tower="{{ t.tower_id }}"
+                                    class="inline-flex items-center rounded-lg border border-violet-200 bg-violet-50 px-2.5 py-1 text-xs font-semibold text-violet-900 hover:bg-violet-100 transition"
+                                >
+                                    ดูหมุด &amp; กราฟ
+                                </button>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- 4. โซนกราฟสำรวจข้อมูล EDA 4 มุมมอง (Grid 2x2 พร้อมปุ่มสลับเสาสัญญาณ) -->
+    <div class="space-y-4">
+        <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div>
+                <h2 class="text-base font-bold text-slate-900">3. กราฟวิเคราะห์จังหวะความหนาแน่นผู้คนรายชั่วโมง วันในสัปดาห์ และรายเดือน</h2>
+                <p class="text-xs text-slate-500 mt-0.5">สลับดูผู้ใช้งานรวมทั้ง {{ stats.tower_count }} เสา หรือเจาะจงรายเสาสัญญาณ</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+                <button
+                    type="button"
+                    data-scope="ALL"
+                    class="scope-btn rounded-lg px-3 py-1.5 text-xs font-semibold bg-slate-900 text-white shadow-sm transition"
+                >
+                    รวมทั้ง {{ stats.tower_count }} เสา (จ.อุบลฯ)
+                </button>
+                {% for t in towers_summary %}
+                <button
+                    type="button"
+                    data-scope="{{ t.tower_id }}"
+                    class="scope-btn rounded-lg px-3 py-1.5 text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition"
+                >
+                    {{ t.tower_id }} ({{ t.technology }})
+                </button>
+                {% endfor %}
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <!-- Chart 1: Hourly Footfall & Suppressed Hours -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                <div class="mb-3">
+                    <h3 class="text-base font-bold text-slate-900">3.1 ผู้ใช้งานมือถือเฉลี่ยและจำนวนครั้งที่ถูกปิดบังค่ารายชั่วโมง (00:00–23:00 น.)</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">ชี้ช่วงเวลาที่คนอยู่ในพื้นที่หนาแน่นจริงเทียบกับช่วงดึกที่ค่าต่ำกว่าเกณฑ์ความเป็นส่วนตัว</p>
+                </div>
+                <div class="h-72">
+                    <canvas id="hourlyTelcoChart"></canvas>
+                </div>
+            </div>
+
+            <!-- Chart 2: Day of Week Footfall -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                <div class="mb-3">
+                    <h3 class="text-base font-bold text-slate-900">3.2 ผู้ใช้งานเฉลี่ยต่อชั่วโมงแยกตามวันในสัปดาห์ (จันทร์–อาทิตย์)</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">เปรียบเทียบความคึกคักในพื้นที่ระหว่างวันทำงานกับวันเสาร์–อาทิตย์</p>
+                </div>
+                <div class="h-72">
+                    <canvas id="weekdayTelcoChart"></canvas>
+                </div>
+            </div>
+
+            <!-- Chart 3: Monthly Trend -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                <div class="mb-3">
+                    <h3 class="text-base font-bold text-slate-900">3.3 แนวโน้มผู้ใช้งานมือถือเฉลี่ยต่อชั่วโมงรายเดือน (ม.ค.–ธ.ค. {{ report.year }})</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">ติดตามความหนาแน่นของผู้คนในพื้นที่ตามฤดูกาลตลอดทั้งปี</p>
+                </div>
+                <div class="h-72">
+                    <canvas id="monthlyTelcoChart"></canvas>
+                </div>
+            </div>
+
+            <!-- Chart 4: Tower Comparison -->
+            <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
+                <div class="mb-3">
+                    <h3 class="text-base font-bold text-slate-900">3.4 เปรียบเทียบผู้ใช้งานเฉลี่ยและชั่วโมงที่ถูกปิดบังค่า (null) รายเสา</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">เสาในย่านชานเมืองจะมีชั่วโมงยามดึกที่ถูกปิดบังค่ามากกว่าเสาใจกลางย่านพาณิชย์</p>
+                </div>
+                <div class="h-72">
+                    <canvas id="towerCompareChart"></canvas>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 5. รายงานปัญหาคุณภาพข้อมูลและการจัดการ (Data Quality Report) -->
+    <div class="bg-white rounded-2xl border border-amber-200 p-6 shadow-sm space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+                <h2 class="text-lg font-bold text-slate-900">
+                    4. รายงานปัญหาคุณภาพข้อมูลและการจัดการ (Data Quality Report)
+                </h2>
+                <p class="text-xs text-slate-500 mt-0.5">
+                    สรุปความท้าทายทางเทคนิคจากต้นทาง <span class="font-mono">sim-telecom</span> และวิธีจัดการอย่างโปร่งใส
+                </p>
+            </div>
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-900">
+                ไฟล์ครบ {{ stats.fetched_files }}/{{ stats.expected_files }} · ปิดบัง null {{ stats.suppressed_hours_total }} ชม. · ขาดแถว {{ stats.missing_hours_total }} ชม.
+            </span>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs sm:text-sm">
+            <div class="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-1.5">
+                <div class="font-bold text-slate-900">1) รอยต่อไฟล์รายวัน UTC กับปีไทย (+07:00)</div>
+                <p class="text-slate-600 leading-relaxed">
+                    ไฟล์ <span class="font-mono">footfall_YYYYMMDD.jsonl.gz</span> แบ่งวันตามเวลา UTC ระบบจึงดึงตั้งแต่ไฟล์ <span class="font-mono">2024-12-31</span> (<span class="font-mono">17:00Z = 00:00+07:00</span> ของ 1 ม.ค. 2025) เพื่อให้ได้ปีปฏิทินไทยครบ 365 วัน
+                </p>
+            </div>
+            <div class="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-1.5">
+                <div class="font-bold text-slate-900">2) การสุ่มตอบ HTTP 503 ~10%</div>
+                <p class="text-slate-600 leading-relaxed">
+                    เซิร์ฟเวอร์จำลองเหตุขัดข้องแบบสุ่มราว 10% ระบบใช้กลไก Retry พร้อม Backoff สูงสุด 6 ครั้ง และจะบันทึกทับ SQLite เฉพาะเมื่อดึงครบทุกไฟล์โดยไม่แหว่งกลางคัน
+                </p>
+            </div>
+            <div class="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-1.5">
+                <div class="font-bold text-slate-900">3) ค่าปิดบัง (<span class="font-mono">null</span>) vs ชั่วโมงขาดหาย</div>
+                <p class="text-slate-600 leading-relaxed">
+                    ชั่วโมงที่คนน้อยกว่าเกณฑ์ความเป็นส่วนตัวถูกส่งเป็น <span class="font-mono">null</span> ({{ stats.suppressed_hours_total }} ชม.) ระบบแยกนับออกจากชั่วโมงที่ไม่มีแถวข้อมูล ({{ stats.missing_hours_total }} ชม.) และ<strong>ไม่แปลงเป็น 0</strong>
+                </p>
+            </div>
+        </div>
+
+        {% if quality_issues %}
+        <details class="group rounded-xl border border-slate-200 bg-white">
+            <summary class="cursor-pointer select-none px-4 py-3 text-xs sm:text-sm font-semibold text-slate-800 flex items-center justify-between hover:bg-slate-50 rounded-xl">
+                <span>คลิกเพื่อดูสรุปรายการค่าที่ถูกปิดบัง (null) และชั่วโมงขาดหายแยกรายเดือน ({{ quality_issues|length }} รายการ)</span>
+                <span class="text-slate-400 group-open:rotate-180 transition-transform">▼</span>
+            </summary>
+            <div class="px-4 pb-4 pt-2 max-h-72 overflow-y-auto border-t border-slate-100">
+                <table class="w-full text-left border-collapse text-xs">
+                    <thead>
+                        <tr class="text-slate-500 border-b border-slate-200">
+                            <th class="py-2 pr-3">เสาสัญญาณ</th>
+                            <th class="py-2 px-3">ผู้ให้บริการ</th>
+                            <th class="py-2 px-3">งวดเดือน</th>
+                            <th class="py-2 px-3">ประเภท</th>
+                            <th class="py-2 pl-3">รายละเอียด</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                        {% for item in quality_issues %}
+                        <tr>
+                            <td class="py-2 pr-3 font-mono font-bold text-slate-800">{{ item.tower_id }}</td>
+                            <td class="py-2 px-3 text-slate-700">{{ item.operator }}</td>
+                            <td class="py-2 px-3 font-mono text-slate-700">{{ item.period_label }}</td>
+                            <td class="py-2 px-3">
+                                <span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-medium {% if item.issue_type == 'suppressed_null_month' %}bg-violet-100 text-violet-800{% else %}bg-amber-100 text-amber-800{% endif %}">
+                                    {{ item.issue_label }}
+                                </span>
+                            </td>
+                            <td class="py-2 pl-3 text-slate-600">{{ item.detail }}</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </details>
+        {% endif %}
+    </div>
+
+    <!-- 6. ตารางสรุปผู้ใช้งานรายวันต่อเสาสัญญาณ (กรอง + เรียงลำดับ + แบ่งหน้า) -->
+    <div class="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-5">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+                <h2 class="text-lg font-bold text-slate-900">5. ตารางสรุปผู้ใช้งานเสาสัญญาณรายวัน</h2>
+                <p class="text-xs text-slate-500 mt-0.5">
+                    สรุปจากข้อมูลรายชั่วโมงเป็นรายวันต่อเสา กรองตามเสาสัญญาณ เดือน หรือวันที่มีค่าถูกปิดบัง (<span class="font-mono">null</span>) ได้
+                </p>
+            </div>
+            <div class="text-xs text-slate-600 font-medium">
+                แสดง <span id="daily-range-label" class="font-bold text-slate-900">-</span> จาก <span id="daily-total-count" class="font-bold text-slate-900">0</span> รายการ
+            </div>
+        </div>
+
+        <!-- Filter Controls -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200/80">
+            <div class="lg:col-span-3">
+                <label for="filter-tower" class="block text-xs font-semibold text-slate-600 mb-1">เสาสัญญาณ</label>
+                <select id="filter-tower" class="w-full rounded-lg border-slate-300 bg-white text-xs sm:text-sm text-slate-800 focus:border-blue-500 focus:ring-blue-500">
+                    <option value="ALL">ทุกเสาสัญญาณ ({{ stats.tower_count }} ต้น)</option>
+                    {% for t in towers_summary %}
+                    <option value="{{ t.tower_id }}">{{ t.tower_id }} ({{ t.operator }} · {{ t.technology }})</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="lg:col-span-3">
+                <label for="filter-month" class="block text-xs font-semibold text-slate-600 mb-1">เดือน (ปี {{ report.year }})</label>
+                <select id="filter-month" class="w-full rounded-lg border-slate-300 bg-white text-xs sm:text-sm text-slate-800 focus:border-blue-500 focus:ring-blue-500">
+                    <option value="ALL">ทุกเดือน (ม.ค.–ธ.ค.)</option>
+                    {% for m in months_choices %}
+                    <option value="{{ m.num }}">{{ m.num }} - {{ m.label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="lg:col-span-4">
+                <label for="filter-cond" class="block text-xs font-semibold text-slate-600 mb-1">ประเภทวัน / การปิดบังข้อมูล</label>
+                <select id="filter-cond" class="w-full rounded-lg border-slate-300 bg-white text-xs sm:text-sm text-slate-800 focus:border-blue-500 focus:ring-blue-500">
+                    <option value="ALL">แสดงทุกรายการ</option>
+                    <option value="weekday">เฉพาะวันทำงาน (จันทร์–ศุกร์)</option>
+                    <option value="weekend">เฉพาะวันหยุดสุดสัปดาห์ (เสาร์–อาทิตย์)</option>
+                    <option value="suppressed">เฉพาะวันที่มีชั่วโมงถูกปิดบังค่า (null)</option>
+                    <option value="missing">เฉพาะวันที่มีชั่วโมงขาดหาย (&lt; 24 ชม.)</option>
+                </select>
+            </div>
+            <div class="lg:col-span-2 flex items-end">
+                <button
+                    id="filter-reset"
+                    type="button"
+                    class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition"
+                >
+                    ล้างตัวกรอง
+                </button>
+            </div>
+        </div>
+
+        <!-- Daily Summary Table -->
+        <div class="overflow-x-auto rounded-xl border border-slate-200">
+            <table class="w-full text-left border-collapse text-xs sm:text-sm">
+                <thead>
+                    <tr class="bg-slate-100/80 border-b border-slate-200 text-slate-600 font-semibold select-none">
+                        <th data-sort="obs_date" class="p-3 cursor-pointer hover:text-slate-900">วันที่ ↕</th>
+                        <th data-sort="tower_id" class="p-3 cursor-pointer hover:text-slate-900">เสาสัญญาณ / ผู้ให้บริการ ↕</th>
+                        <th data-sort="avg_active_users" class="p-3 text-right cursor-pointer hover:text-slate-900">เฉลี่ยรายชั่วโมง ↕</th>
+                        <th data-sort="peak_active_users" class="p-3 text-right cursor-pointer hover:text-slate-900">สูงสุดของวัน ↕</th>
+                        <th class="p-3 text-center">ชั่วโมงพีค</th>
+                        <th data-sort="valid_hours" class="p-3 text-center cursor-pointer hover:text-slate-900">ชม.เปิดเผย ↕</th>
+                        <th data-sort="suppressed_hours" class="p-3 text-center cursor-pointer hover:text-slate-900">ปิดบัง (null) ↕</th>
+                    </tr>
+                </thead>
+                <tbody id="daily-tbody" class="divide-y divide-slate-100"></tbody>
+            </table>
+        </div>
+
+        <!-- Pagination Controls -->
+        <div class="flex items-center justify-between pt-1 text-xs">
+            <span id="page-indicator" class="text-slate-500 font-medium">หน้า 1 / 1</span>
+            <div class="flex items-center space-x-2">
+                <button
+                    id="page-prev"
+                    type="button"
+                    class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                >
+                    ← ก่อนหน้า
+                </button>
+                <button
+                    id="page-next"
+                    type="button"
+                    class="rounded-lg border border-slate-300 bg-white px-3 py-1.5 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed transition"
+                >
+                    ถัดไป →
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Safe JSON Payloads -->
+    {{ towers_summary|json_script:"telco-towers-data" }}
+    {{ charts_payload|json_script:"telco-charts-data" }}
+    {{ daily_summary_payload|json_script:"telco-daily-data" }}
+    {% endif %}
+</div>
+
+{% if report and stats %}
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<script>
+    document.addEventListener("DOMContentLoaded", function () {
+        const towersData = JSON.parse(document.getElementById("telco-towers-data").textContent);
+        const chartsData = JSON.parse(document.getElementById("telco-charts-data").textContent);
+        const dailyData = JSON.parse(document.getElementById("telco-daily-data").textContent);
+
+        const fontFamily = "'IBM Plex Sans Thai', 'Prompt', sans-serif";
+        Chart.defaults.font.family = fontFamily;
+        Chart.defaults.color = "#475569";
+
+        function escapeHtml(value) {
+            return String(value ?? "")
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;")
+                .replace(/'/g, "&#39;");
+        }
+
+        // -------------------------------------------------------------------
+        // 1. แผนที่ Leaflet แสดงตำแหน่งเสาสัญญาณทั้ง 4 ต้น
+        // -------------------------------------------------------------------
+        const mapEl = document.getElementById("telco-map");
+        const markersById = {};
+        let map = null;
+
+        if (mapEl && typeof L !== "undefined" && towersData.length > 0) {
+            map = L.map(mapEl).setView([towersData[0].latitude, towersData[0].longitude], 13);
+            L.tileLayer(
+                "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+                {
+                    maxZoom: 18,
+                    attribution: "Tiles &copy; Esri",
+                }
+            ).addTo(map);
+
+            const bounds = [];
+            towersData.forEach(t => {
+                const is5G = String(t.technology).toUpperCase() === "5G";
+                const color = is5G ? "#7c3aed" : "#2563eb";
+                const marker = L.circleMarker([t.latitude, t.longitude], {
+                    radius: is5G ? 11 : 9,
+                    fillColor: color,
+                    color: "#ffffff",
+                    weight: 2.5,
+                    opacity: 1,
+                    fillOpacity: 0.92,
+                }).addTo(map);
+
+                const popupHtml = `
+                    <div style="min-width: 215px; font-size: 12px; line-height: 1.5;">
+                        <div style="font-weight: 700; color: #0f172a; font-size: 13px;">
+                            ${escapeHtml(t.tower_id)} · ${escapeHtml(t.technology)}
+                        </div>
+                        <div style="color: #64748b; margin-bottom: 6px;">
+                            ${escapeHtml(t.operator)} · เปิด ${escapeHtml(t.installed_date)}
+                        </div>
+                        <div>📱 เฉลี่ยรายชั่วโมง: <b>${t.avg_active_users !== null ? Number(t.avg_active_users).toFixed(1) + " คน" : "-"}</b></div>
+                        <div>🔥 สูงสุดรายชั่วโมง: <b>${t.peak_active_users !== null ? Number(t.peak_active_users).toLocaleString() + " คน" : "-"}</b> (${escapeHtml(t.peak_hour_label)})</div>
+                        <div style="margin-top: 4px; color: #6d28d9; font-size: 11px;">
+                            เปิดเผย ${Number(t.valid_hours).toLocaleString()} ชม. · ปิดบัง (null) ${Number(t.suppressed_hours).toLocaleString()} ชม.
+                        </div>
+                    </div>
+                `;
+                marker.bindPopup(popupHtml);
+                markersById[t.tower_id] = marker;
+                bounds.push([t.latitude, t.longitude]);
+            });
+
+            if (bounds.length > 1) {
+                map.fitBounds(bounds, { padding: [36, 36], maxZoom: 14 });
+            }
+        }
+
+        // -------------------------------------------------------------------
+        // 2. กราฟ Chart.js ทั้ง 4 มุมมอง พร้อมปุ่มสลับ Scope
+        // -------------------------------------------------------------------
+        const initSeries = chartsData.scopes["ALL"];
+
+        // 2.1 Hourly Footfall + Suppressed Counts
+        const hourlyChart = new Chart(document.getElementById("hourlyTelcoChart"), {
+            type: "bar",
+            data: {
+                labels: chartsData.hour_labels,
+                datasets: [
+                    {
+                        label: "ผู้ใช้งานเฉลี่ย (คน/ชม.)",
+                        data: initSeries.hourly_avg_users,
+                        backgroundColor: "rgba(124, 58, 237, 0.80)",
+                        borderRadius: 4,
+                        yAxisID: "yUsers",
+                    },
+                    {
+                        type: "line",
+                        label: "ชั่วโมงที่ถูกปิดบังค่า (ครั้ง)",
+                        data: initSeries.hourly_suppressed_counts,
+                        borderColor: "#d97706",
+                        backgroundColor: "#d97706",
+                        borderWidth: 2,
+                        pointRadius: 2.5,
+                        tension: 0.25,
+                        yAxisID: "ySup",
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: "index", intersect: false },
+                scales: {
+                    yUsers: {
+                        type: "linear",
+                        position: "left",
+                        beginAtZero: true,
+                        ticks: { callback: v => Number(v).toLocaleString() },
+                    },
+                    ySup: {
+                        type: "linear",
+                        position: "right",
+                        beginAtZero: true,
+                        grid: { drawOnChartArea: false },
+                        ticks: { callback: v => v + " ครั้ง" },
+                    },
+                },
+            },
+        });
+
+        // 2.2 Weekday Profile
+        const weekdayChart = new Chart(document.getElementById("weekdayTelcoChart"), {
+            type: "bar",
+            data: {
+                labels: chartsData.weekday_labels,
+                datasets: [
+                    {
+                        label: "ผู้ใช้งานเฉลี่ยต่อชั่วโมง (คน/ชม.)",
+                        data: initSeries.weekday_avg_hourly_users,
+                        backgroundColor: chartsData.weekday_labels.map((_, idx) =>
+                            idx >= 5 ? "rgba(217, 119, 6, 0.80)" : "rgba(37, 99, 235, 0.78)"
+                        ),
+                        borderRadius: 6,
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        ticks: { callback: v => Number(v).toLocaleString() },
+                    },
+                },
+            },
+        });
+
+        // 2.3 Monthly Trend
+        const monthlyChart = new Chart(document.getElementById("monthlyTelcoChart"), {
+            type: "line",
+            data: {
+                labels: chartsData.month_labels,
+                datasets: [
+                    {
+                        label: "ผู้ใช้งานเฉลี่ยต่อชั่วโมง (คน/ชม.)",
+                        data: initSeries.monthly_avg_hourly_users,
+                        borderColor: "#4f46e5",
+                        backgroundColor: "rgba(79, 70, 229, 0.14)",
+                        borderWidth: 2.5,
+                        pointRadius: 3.5,
+                        tension: 0.3,
+                        fill: true,
+                        spanGaps: false,
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    y: {
+                        beginAtZero: true,
+                        ticks: { callback: v => Number(v).toLocaleString() },
+                    },
+                },
+            },
+        });
+
+        // 2.4 Tower Comparison
+        new Chart(document.getElementById("towerCompareChart"), {
+            type: "bar",
+            data: {
+                labels: chartsData.tower_compare.labels,
+                datasets: [
+                    {
+                        label: "ผู้ใช้งานเฉลี่ย (คน/ชม.)",
+                        data: chartsData.tower_compare.avg_users,
+                        backgroundColor: "rgba(124, 58, 237, 0.82)",
+                        borderRadius: 6,
+                        yAxisID: "yAvg",
+                    },
+                    {
+                        type: "line",
+                        label: "ชั่วโมงที่ถูกปิดบัง null (ชม.)",
+                        data: chartsData.tower_compare.suppressed_hours,
+                        borderColor: "#d97706",
+                        backgroundColor: "#d97706",
+                        borderWidth: 2.3,
+                        pointRadius: 4,
+                        yAxisID: "ySup",
+                    },
+                ],
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: { mode: "index", intersect: false },
+                scales: {
+                    yAvg: {
+                        type: "linear",
+                        position: "left",
+                        beginAtZero: true,
+                        ticks: { callback: v => Number(v).toLocaleString() },
+                    },
+                    ySup: {
+                        type: "linear",
+                        position: "right",
+                        beginAtZero: true,
+                        grid: { drawOnChartArea: false },
+                        ticks: { callback: v => v + " ชม." },
+                    },
+                },
+            },
+        });
+
+        function applyScope(scopeKey) {
+            const series = chartsData.scopes[scopeKey];
+            if (!series) return;
+
+            document.querySelectorAll(".scope-btn").forEach(btn => {
+                const active = btn.getAttribute("data-scope") === scopeKey;
+                btn.className = active
+                    ? "scope-btn rounded-lg px-3 py-1.5 text-xs font-semibold bg-slate-900 text-white shadow-sm transition"
+                    : "scope-btn rounded-lg px-3 py-1.5 text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-slate-200 transition";
+            });
+
+            hourlyChart.data.datasets[0].data = series.hourly_avg_users;
+            hourlyChart.data.datasets[1].data = series.hourly_suppressed_counts;
+            hourlyChart.update();
+
+            weekdayChart.data.datasets[0].data = series.weekday_avg_hourly_users;
+            weekdayChart.update();
+
+            monthlyChart.data.datasets[0].data = series.monthly_avg_hourly_users;
+            monthlyChart.update();
+        }
+
+        document.querySelectorAll(".scope-btn").forEach(btn => {
+            btn.addEventListener("click", function () {
+                applyScope(btn.getAttribute("data-scope"));
+            });
+        });
+
+        document.querySelectorAll("[data-focus-tower]").forEach(btn => {
+            btn.addEventListener("click", function () {
+                const tid = btn.getAttribute("data-focus-tower");
+                const marker = markersById[tid];
+                if (map && marker) {
+                    map.setView(marker.getLatLng(), 15, { animate: true });
+                    marker.openPopup();
+                }
+                applyScope(tid);
+            });
+        });
+
+        // -------------------------------------------------------------------
+        // 3. ตารางสรุปรายวัน (กรอง + เรียงลำดับ null-last + แบ่งหน้าละ 50 แถว)
+        // -------------------------------------------------------------------
+        const PAGE_SIZE = 50;
+        let sortKey = "obs_date";
+        let sortDir = "desc";
+        let currentPage = 1;
+
+        const filterTowerEl = document.getElementById("filter-tower");
+        const filterMonthEl = document.getElementById("filter-month");
+        const filterCondEl = document.getElementById("filter-cond");
+        const resetBtnEl = document.getElementById("filter-reset");
+        const tbodyEl = document.getElementById("daily-tbody");
+        const rangeLabelEl = document.getElementById("daily-range-label");
+        const totalCountEl = document.getElementById("daily-total-count");
+        const pageIndEl = document.getElementById("page-indicator");
+        const prevBtnEl = document.getElementById("page-prev");
+        const nextBtnEl = document.getElementById("page-next");
+
+        const headerTitles = {
+            obs_date: "วันที่",
+            tower_id: "เสาสัญญาณ / ผู้ให้บริการ",
+            avg_active_users: "เฉลี่ยรายชั่วโมง",
+            peak_active_users: "สูงสุดของวัน",
+            valid_hours: "ชม.เปิดเผย",
+            suppressed_hours: "ปิดบัง (null)",
+        };
+
+        function updateSortHeaders() {
+            document.querySelectorAll("th[data-sort]").forEach(th => {
+                const key = th.getAttribute("data-sort");
+                const base = headerTitles[key] || key;
+                th.textContent = key === sortKey
+                    ? `${base} ${sortDir === "asc" ? "↑" : "↓"}`
+                    : `${base} ↕`;
+            });
+        }
+
+        function getFilteredAndSorted() {
+            const tVal = filterTowerEl ? filterTowerEl.value : "ALL";
+            const mVal = filterMonthEl ? filterMonthEl.value : "ALL";
+            const cVal = filterCondEl ? filterCondEl.value : "ALL";
+
+            const rows = dailyData.filter(r => {
+                if (tVal !== "ALL" && r.tower_id !== tVal) return false;
+                if (mVal !== "ALL" && Number(r.month) !== Number(mVal)) return false;
+                if (cVal === "weekday" && r.is_weekend) return false;
+                if (cVal === "weekend" && !r.is_weekend) return false;
+                if (cVal === "suppressed" && !r.has_suppressed_hours) return false;
+                if (cVal === "missing" && !r.has_missing_hours) return false;
+                return true;
+            });
+
+            rows.sort((a, b) => {
+                const av = a[sortKey];
+                const bv = b[sortKey];
+                const aNull = av === null || av === undefined;
+                const bNull = bv === null || bv === undefined;
+                if (aNull && bNull) return a.obs_date.localeCompare(b.obs_date);
+                if (aNull) return 1;
+                if (bNull) return -1;
+
+                let cmp = 0;
+                if (sortKey === "obs_date" || sortKey === "tower_id") {
+                    cmp = String(av).localeCompare(String(bv));
+                } else {
+                    cmp = Number(av) - Number(bv);
+                }
+                if (cmp === 0) {
+                    cmp = sortKey === "obs_date"
+                        ? String(a.tower_id).localeCompare(String(b.tower_id))
+                        : String(a.obs_date).localeCompare(String(b.obs_date));
+                }
+                return sortDir === "asc" ? cmp : -cmp;
+            });
+
+            return rows;
+        }
+
+        function renderDailyTable() {
+            updateSortHeaders();
+            const rows = getFilteredAndSorted();
+            const total = rows.length;
+            const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+            if (currentPage > totalPages) currentPage = totalPages;
+            if (currentPage < 1) currentPage = 1;
+
+            const startIdx = (currentPage - 1) * PAGE_SIZE;
+            const pageRows = rows.slice(startIdx, startIdx + PAGE_SIZE);
+
+            if (totalCountEl) totalCountEl.textContent = total.toLocaleString();
+            if (rangeLabelEl) {
+                rangeLabelEl.textContent = total === 0
+                    ? "0"
+                    : `${(startIdx + 1).toLocaleString()}–${(startIdx + pageRows.length).toLocaleString()}`;
+            }
+            if (pageIndEl) pageIndEl.textContent = `หน้า ${currentPage} / ${totalPages}`;
+            if (prevBtnEl) prevBtnEl.disabled = currentPage <= 1;
+            if (nextBtnEl) nextBtnEl.disabled = currentPage >= totalPages;
+
+            if (!tbodyEl) return;
+            if (pageRows.length === 0) {
+                tbodyEl.innerHTML = `
+                    <tr>
+                        <td colspan="7" class="p-8 text-center text-slate-500 text-sm">
+                            ไม่พบรายการสรุปรายวันที่ตรงกับเงื่อนไขตัวกรอง
+                        </td>
+                    </tr>
+                `;
+                return;
+            }
+
+            tbodyEl.innerHTML = pageRows.map(r => {
+                const avgHtml = r.avg_active_users !== null && r.avg_active_users !== undefined
+                    ? `<span class="font-bold text-violet-700">${Number(r.avg_active_users).toFixed(1)}</span>`
+                    : `<span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800">ปิดบังทั้งวัน (null)</span>`;
+                const peakHtml = r.peak_active_users !== null && r.peak_active_users !== undefined
+                    ? `<span class="font-semibold text-slate-900">${Number(r.peak_active_users).toLocaleString()}</span>`
+                    : `<span class="text-slate-400">-</span>`;
+                const supHtml = r.suppressed_hours > 0
+                    ? `<span class="inline-flex px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800">${Number(r.suppressed_hours)} ชม.</span>`
+                    : `<span class="text-slate-400">0</span>`;
+                return `
+                    <tr class="hover:bg-slate-50 transition">
+                        <td class="p-3">
+                            <span class="font-mono font-semibold text-slate-800">${escapeHtml(r.obs_date)}</span>
+                            <span class="ml-1.5 text-[11px] ${r.is_weekend ? "text-amber-700 font-semibold" : "text-slate-400"}">(${escapeHtml(r.weekday_th)})</span>
+                        </td>
+                        <td class="p-3">
+                            <span class="font-mono font-bold text-slate-900">${escapeHtml(r.tower_id)}</span>
+                            <span class="ml-1 text-xs font-semibold text-violet-700">${escapeHtml(r.technology)}</span>
+                            <span class="text-slate-500 ml-1 text-xs">${escapeHtml(r.operator)}</span>
+                        </td>
+                        <td class="p-3 text-right font-mono">${avgHtml}</td>
+                        <td class="p-3 text-right font-mono">${peakHtml}</td>
+                        <td class="p-3 text-center font-mono text-xs text-slate-600">${escapeHtml(r.peak_hour_label)}</td>
+                        <td class="p-3 text-center font-mono text-slate-700">${Number(r.valid_hours)}/${Number(r.received_hours)}</td>
+                        <td class="p-3 text-center font-mono">${supHtml}</td>
+                    </tr>
+                `;
+            }).join("");
+        }
+
+        document.querySelectorAll("th[data-sort]").forEach(th => {
+            th.addEventListener("click", function () {
+                const key = th.getAttribute("data-sort");
+                if (sortKey === key) {
+                    sortDir = sortDir === "desc" ? "asc" : "desc";
+                } else {
+                    sortKey = key;
+                    sortDir = key === "tower_id" ? "asc" : "desc";
+                }
+                currentPage = 1;
+                renderDailyTable();
+            });
+        });
+
+        [filterTowerEl, filterMonthEl, filterCondEl].forEach(el => {
+            if (el) {
+                el.addEventListener("change", function () {
+                    currentPage = 1;
+                    renderDailyTable();
+                });
+            }
+        });
+
+        if (resetBtnEl) {
+            resetBtnEl.addEventListener("click", function () {
+                if (filterTowerEl) filterTowerEl.value = "ALL";
+                if (filterMonthEl) filterMonthEl.value = "ALL";
+                if (filterCondEl) filterCondEl.value = "ALL";
+                sortKey = "obs_date";
+                sortDir = "desc";
+                currentPage = 1;
+                renderDailyTable();
+            });
+        }
+
+        if (prevBtnEl) {
+            prevBtnEl.addEventListener("click", function () {
+                if (currentPage > 1) {
+                    currentPage -= 1;
+                    renderDailyTable();
+                }
+            });
+        }
+        if (nextBtnEl) {
+            nextBtnEl.addEventListener("click", function () {
+                currentPage += 1;
+                renderDailyTable();
+            });
+        }
+
+        renderDailyTable();
+    });
+</script>
+{% endif %}
+{% endblock %}
