@@ -14,6 +14,7 @@
    - ประกอบด้วย: **`pos`** (เชื่อมกับหมู่บ้านผ่าน `village_code` และเชื่อมกับทะเบียนสาขาผ่าน `registry_branch_no`)
    - และ **`weather`** (เชื่อมกับ POS ผ่าน "วันที่" และเชื่อมกับห้องเช่าผ่าน "สถานีที่ใกล้ที่สุด" — ทั้งสองอย่างคำนวณใน `integration`)
    - และ **`traffic`** (เชื่อมกับ POS ผ่าน "ชั่วโมงและวันที่เริ่มนับ `period_start` (+07:00)" และเชื่อมกับห้องเช่าทั้ง 7 แห่งผ่านระยะทาง Haversine ไปยังจุดตรวจวัดบน ถ.มิตรภาพ — คำนวณใน `integration`)
+   - และ **`telco`** (เชื่อมความหนาแน่นผู้ใช้งานมือถือรายชั่วโมง `hour_start` (`+07:00`) กับชั่วโมงของ `POS`/`Traffic` และเชื่อมเสาสัญญาณ `CT34xxxx` ทั้ง 4 ต้นกับห้องเช่าทั้ง 7 แห่งผ่านระยะทาง Haversine — คำนวณใน `integration`)
 
 ---
 
@@ -37,6 +38,8 @@ flowchart TB
         WD["🌧️ WeatherDaily (weather)<br/>• station_id (FK) + obs_date (unique)<br/>• temp_max/min, rainfall, pm25 (Nullable)"]
         TS["🚦 TrafficSensor (traffic)<br/>• sensor_id (PK, 2 จุด ถ.มิตรภาพ)<br/>• direction_th (ขาเข้า/ขาออก)<br/>• latitude, longitude"]
         TR["🚗 TrafficReading (traffic)<br/>• sensor_id (FK) + period_start (+07:00)<br/>• car/moto/heavy_count, avg_speed_kmh"]
+        TT["📡 TelcoTower (telco)<br/>• tower_id (PK, 4 เสา CT34xxxx)<br/>• operator, technology (4G/5G)<br/>• latitude, longitude"]
+        TF["📱 TelcoFootfall (telco)<br/>• tower_id (FK) + hour_start (+07:00)<br/>• active_users (Nullable < 20 คน)"]
     end
 
     RE <-->|"Spatial Join (Haversine ≤ 2.0 กม.)<br/>เทียบพิกัดห้องเช่า กับ พิกัดบริษัท"| LC
@@ -54,6 +57,10 @@ flowchart TB
     TS -->|"1 : N (ForeignKey)"| TR
     TR <-.->|"Hourly Join: period_start (+07:00) ↔ txn_time"| PT
     RE <-.->|"Spatial Proximity (0.55–2.42 กม.)"| TS
+
+    TT -->|"1 : N (ForeignKey)"| TF
+    TF <-.->|"Hourly Join: hour_start (+07:00) ↔ txn_time"| PT
+    RE <-.->|"Spatial Proximity (0.58–1.50 กม.)"| TT
 ```
 
 ---
@@ -74,6 +81,8 @@ flowchart TB
 | **`TrafficSensor` $\leftrightarrow$ `TrafficReading`** | **เชิงรหัส (ForeignKey `1:N`)** | `TrafficReading.sensor_id` + unique `(sensor, period_start)` | **1 ม.ค. – 31 ธ.ค. 2025** (`period_start = period_end - 1 ชม.` เวลาไทย `+07:00`) | เก็บปริมาณรถรายชั่วโมงแยกประเภท (`รถยนต์นั่ง`, `มอเตอร์ไซค์`, `รถใหญ่`) และความเร็วเฉลี่ย |
 | **`TrafficReading` $\leftrightarrow$ `PosTransaction`** *(ทำใน `integration`)* | **เชิงเวลา (Hourly / Daily)** | `TrafficReading.period_start` (`00:00–23:00` `+07:00`) เทียบชั่วโมงและวันของ `PosTransaction.txn_time` | ปี ค.ศ. 2025 | **(Insight เสริม)** เทียบชั่วโมงเร่งด่วนบน ถ.มิตรภาพ กับชั่วโมงพีคการซื้อสินค้าหน้าร้าน |
 | **`RealEstateListing` $\leftrightarrow$ `TrafficSensor`** *(ทำใน `integration`)* | **เชิงพื้นที่ (Spatial Proximity)** | Haversine เทียบพิกัดห้องเช่ากับ `TS34879`/`TS34960` บน ถ.มิตรภาพ (ห่างเพียง `0.55–2.42` กม.) | ปี ค.ศ. 2025 | **(Insight เสริม)** ประเมินปริมาณรถยนต์นั่งผ่านโซนทำเล (`59.1%` ของรถทั้งหมด ~11,868 คัน/วัน) เพื่อวางแผนที่จอดรถ |
+| **`TelcoTower` $\leftrightarrow$ `TelcoFootfall`** | **เชิงรหัส (ForeignKey `1:N`)** | `TelcoFootfall.tower_id` + unique `(tower, hour_start)` | **1 ม.ค. – 31 ธ.ค. 2025** (แปลงจากไฟล์ UTC `.jsonl.gz` `2024-12-31..2025-12-31` เป็นเวลาไทย `+07:00`) | เก็บจำนวนผู้ใช้งานมือถือรายชั่วโมงต่อเสาสัญญาณ (`active_users` เป็น `NULL` เมื่อต่ำกว่า 20 คน) |
+| **`RealEstateListing` $\leftrightarrow$ `TelcoTower`** *(ทำใน `integration`)* | **เชิงพื้นที่ (Spatial Proximity)** | Haversine เทียบพิกัดห้องเช่ากับเสา `CT340067`, `CT340068`, `CT340069`, `CT340130` (ห่างเสาใกล้สุดเพียง `0.58–1.50` กม.) | ปี ค.ศ. 2025 | **(Insight เสริม)** วัดความหนาแน่นของผู้คนจริงในพื้นที่รายชั่วโมง (เสา `CT340068` สูงสุดเฉลี่ย `1,633.3` คน/ชม.) |
 | **`PosStore` $\leftrightarrow$ `sim-registry`** *(อนาคตถ้าใช้)* | **เชิงรหัส (`registry_branch_no`)** | `PosStore.registry_branch_no = "00082"` | ปัจจุบัน | เผื่อต้องการดึงพิกัดที่ตั้งของห้าง `S3401` มาปักหมุดเทียบกับห้องเช่าทั้ง 7 ห้อง |
 
 ---
@@ -88,6 +97,7 @@ flowchart TB
 | **`pos`** | `sim-pos` (`/v1/*` JSON Cursor Pagination + Header `X-API-Key`) | `PosStore`, `PosProduct`, `PosCustomer`, `PosTransaction` | **1 สาขา (`S3401`), 114 สินค้า, 650 สมาชิกอุบลฯ, 3,586 ใบเสร็จ** *(ยอดรวม 9.89 ล้านบาท)* | • ใช้รหัสจังหวัด `"34"` แทนชื่อภาษาไทย `"อุบลราชธานี"`<br/>• จำกัด 60 req/นาที $\rightarrow$ ดึงครั้งเดียวเก็บลง SQLite แบบ `bulk_create` + Retry เมื่อติด 429<br/>• เวลาใบเสร็จเป็น `+07:00` $\rightarrow$ แปลงเขตเวลาไทยตรงกันทั้งขาเข้าและขาออก |
 | **`weather`** | `sim-weather` (`/data/stations`, `/data/daily` JSON + Query `?appid=`) | `WeatherStation`, `WeatherDaily`, `WeatherSyncMeta` | **4 สถานี (ST135 วารินฯ, ST278 เดชอุดม, ST320 โขงเจียม, ST376 เมืองอุบลฯ), 1,430 แถวรายวัน ปี 2025** | • `/data/daily` ขอได้ ≤ 31 วัน $\rightarrow$ แบ่งดึงทีละเดือน (48 request + 1)<br/>• ค่าวัดไม่ได้เป็น `-999` $\rightarrow$ แปลงเป็น `None` (PM2.5 หาย 11 ค่า)<br/>• วันไม่มีแถว 30 วัน (ST135: 10, ST278: 6, ST320: 4, ST376: 10) $\rightarrow$ บันทึก `missing_day` ใน `WeatherSyncMeta.quality` ไม่เติมค่า<br/>• API key อยู่ใน URL $\rightarrow$ ลบออกจากข้อความ error และตัด exception chain |
 | **`traffic`** | `sim-traffic` (`POST /oauth/token` Bearer อายุ 5 นาที + `/api/sensors` GeoJSON + `/api/readings`) | `TrafficSensor`, `TrafficReading`, `TrafficSyncMeta` | **2 เซนเซอร์ (`TS34879` ขาเข้า & `TS34960` ขาออก ถ.มิตรภาพ), 17,431 แถวรายชั่วโมง ปี 2025** *(รถสะสม 4.33 ล้านคัน, รถยนต์นั่ง 59.1%)* | • Token หมดอายุใน 5 นาที (401) $\rightarrow$ Auto-refresh ขอใหม่ระหว่างซิงค์<br/>• GeoJSON พิกัดเรียง `[lon, lat]` $\rightarrow$ สลับเป็น `(lat, lon)` + Validate พิกัดไทย<br/>• `period_end` เวลา `00:00` คือชั่วโมง `23:00–24:00` ของวันก่อนหน้า $\rightarrow$ แปลงเป็น `period_start = period_end - 1 ชม.`<br/>• ขาดข้อมูลรวม 89 ชม. (TS34879: 48, TS34960: 41) $\rightarrow$ บันทึกใน `TrafficSyncMeta.quality` ไม่เติมค่า 0 |
+| **`telco`** | `sim-telecom` (`/v1/towers` + `/v1/files/*.jsonl.gz` 366 ไฟล์ + Header `Bearer <X_API_Key>`) | `TelcoTower`, `TelcoFootfall`, `TelcoSyncMeta` | **4 เสาสัญญาณ (`CT340067`, `CT340068`, `CT340069`, `CT340130`), 35,040 แถวรายชั่วโมง ปี 2025** *(ได้รับครบ 100%)* | • ไม่มีชื่อจังหวัดใน `/v1/towers` $\rightarrow$ สกัดรหัส `"34"` จาก `tower_id` (`CT34xxxx`)<br/>• สุ่มตอบ HTTP 503 ~10% $\rightarrow$ Retry with Backoff สูงสุด 6 ครั้ง + ดึงขนาน 8 workers<br/>• ไฟล์แบ่งวันตาม UTC $\rightarrow$ ดึงตั้งแต่ `2024-12-31` (`17:00Z = 00:00+07:00`) เพื่อให้ครบปีไทย 2025<br/>• `CT340130` มี `active_users: null` 726 ชม. (ต่ำกว่าเกณฑ์ปิดบัง `< 20` คน) $\rightarrow$ แยกนับจากชั่วโมงขาดหาย ไม่แปลงเป็น 0 |
 
 ---
 

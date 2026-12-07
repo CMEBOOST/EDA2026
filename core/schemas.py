@@ -1,6 +1,7 @@
+import re
 from datetime import date, datetime
 from typing import Any, Dict, List, Literal, Optional
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 # 1. โมเดลพิกัดสถานที่ทำงานของบริษัท
 class Location(BaseModel):
@@ -370,5 +371,113 @@ class TrafficUbonReportResponse(BaseModel):
     sensors: List[TrafficSensorRecord] = Field(default_factory=list)
     readings: List[TrafficReadingRecord] = Field(default_factory=list)
     data_quality: TrafficDataQuality = Field(default_factory=TrafficDataQuality)
+    synced_at: datetime | None = None
+    upstream_warning: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Telco (sim-telecom) — เสาสัญญาณมือถือและผู้ใช้งานรายชั่วโมง (.jsonl.gz)
+# ---------------------------------------------------------------------------
+TELCO_TOWER_ID_PATTERN = re.compile(r"^CT(\d{2})\d{2,}$")
+TELCO_FILENAME_PATTERN = re.compile(r"^footfall_\d{8}\.jsonl\.gz$")
+
+
+class TelcoTowerRecord(BaseModel):
+    tower_id: str = Field(min_length=6)
+    province_code: str = Field(default="", min_length=2, max_length=2)
+    operator: str = Field(min_length=1)
+    technology: str = Field(min_length=1)
+    latitude: float = Field(ge=5.0, le=21.0)
+    longitude: float = Field(ge=97.0, le=106.0)
+    installed_date: date
+
+    @field_validator("latitude", "longitude", mode="before")
+    @classmethod
+    def _reject_bool_coords(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("พิกัดต้องเป็นตัวเลข ไม่ใช่ boolean")
+        return value
+
+    @model_validator(mode="before")
+    @classmethod
+    def _extract_province_code(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        tid = data.get("tower_id")
+        if not isinstance(tid, str):
+            raise ValueError("tower_id ต้องเป็นข้อความ")
+        m = TELCO_TOWER_ID_PATTERN.match(tid.strip())
+        if not m:
+            raise ValueError(f"รูปแบบ tower_id '{tid}' ไม่ตรงตามมาตรฐาน CT<province_code><seq>")
+        out = dict(data)
+        out["tower_id"] = tid.strip()
+        if not out.get("province_code"):
+            out["province_code"] = m.group(1)
+        return out
+
+
+class TelcoFileEntry(BaseModel):
+    name: str
+    date_utc: date
+
+    @field_validator("name")
+    @classmethod
+    def _validate_safe_filename(cls, value: str) -> str:
+        if not TELCO_FILENAME_PATTERN.match(value):
+            raise ValueError(f"ชื่อไฟล์ '{value}' ไม่ตรงรูปแบบ footfall_YYYYMMDD.jsonl.gz")
+        return value
+
+
+class TelcoFootfallRecord(BaseModel):
+    tower_id: str = Field(min_length=6)
+    hour_start: datetime
+    active_users: int | None = None
+
+    @field_validator("active_users", mode="before")
+    @classmethod
+    def _reject_bool_active_users(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("active_users ต้องเป็นจำนวนเต็มหรือ null ไม่ใช่ boolean")
+        return value
+
+
+class TelcoIssue(BaseModel):
+    tower_id: str
+    period_label: str | None = None
+    issue_type: Literal[
+        "missing_file",
+        "missing_hours_month",
+        "suppressed_null_month",
+        "duplicate_hour",
+        "out_of_range",
+    ]
+    count: int = 1
+    detail: str
+
+
+class TelcoTowerQuality(BaseModel):
+    tower_id: str
+    expected_hours: int = Field(ge=0)
+    received_hours: int = Field(ge=0)
+    valid_hours: int = Field(ge=0)
+    suppressed_hours: int = Field(ge=0)
+    missing_hours: int = Field(ge=0)
+    out_of_range_count: int = Field(ge=0)
+
+
+class TelcoDataQuality(BaseModel):
+    expected_files: int = 0
+    fetched_files: int = 0
+    missing_files: List[str] = Field(default_factory=list)
+    towers: List[TelcoTowerQuality] = Field(default_factory=list)
+    issues: List[TelcoIssue] = Field(default_factory=list)
+
+
+class TelcoUbonReportResponse(BaseModel):
+    province_code: str = "34"
+    year: int = 2025
+    towers: List[TelcoTowerRecord] = Field(default_factory=list)
+    readings: List[TelcoFootfallRecord] = Field(default_factory=list)
+    data_quality: TelcoDataQuality = Field(default_factory=TelcoDataQuality)
     synced_at: datetime | None = None
     upstream_warning: str | None = None
