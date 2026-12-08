@@ -28,6 +28,7 @@ urlpatterns = [
     path('weather/', include("apps.weather.urls")),
     path('traffic/', include("apps.traffic.urls")),
     path('telco/', include("apps.telco.urls")),
+    path('registry/', include("apps.registry.urls")),
 ]
 
 if settings.DEBUG:

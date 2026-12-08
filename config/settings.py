@@ -48,6 +48,7 @@ INSTALLED_APPS = [
     "apps.weather",
     "apps.traffic",
     "apps.telco",
+    "apps.registry",
 ]
 
 TAILWIND_APP_NAME = "theme"

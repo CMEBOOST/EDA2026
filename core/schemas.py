@@ -481,3 +481,139 @@ class TelcoUbonReportResponse(BaseModel):
     data_quality: TelcoDataQuality = Field(default_factory=TelcoDataQuality)
     synced_at: datetime | None = None
     upstream_warning: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Registry (sim-registry) — ทะเบียนพาณิชย์ (TIS-620/cp874 + JSON) และปฏิทินวันหยุด
+# ---------------------------------------------------------------------------
+REGISTRY_REG_NO_PATTERN = re.compile(r"\A\d{13}\Z")
+REGISTRY_BRANCH_NO_PATTERN = re.compile(r"\A\d{5}\Z")
+REGISTRY_TSIC_PATTERN = re.compile(r"\A\d{5}\Z")
+
+
+class RegistryEstablishmentRecord(BaseModel):
+    source_seq: int = Field(ge=1)
+    registration_no: str
+    branch_no: str = ""
+    entity_type: Literal["บุคคลธรรมดา", "นิติบุคคล"]
+    owner_name: str | None = None
+    store_name: str = Field(min_length=1)
+    tsic_code: str
+    business_type_th: str = Field(min_length=1)
+    address_th: str = Field(min_length=1)
+    district_th: str | None = None
+    subdistrict_th: str | None = None
+    province: str = Field(min_length=1)
+    latitude: float = Field(ge=5.0, le=21.0)
+    longitude: float = Field(ge=97.0, le=106.0)
+    registered_date: date
+    status: Literal["ยังดำเนินกิจการ", "เลิกกิจการ"]
+    dissolved_date: date | None = None
+
+    @field_validator("source_seq", "latitude", "longitude", mode="before")
+    @classmethod
+    def _reject_bool_numbers(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("ค่าตัวเลขหรือพิกัดต้องไม่ใช่ boolean")
+        return value
+
+    @field_validator("registration_no", mode="before")
+    @classmethod
+    def _validate_registration_no(cls, value: Any) -> str:
+        if not isinstance(value, str) or not REGISTRY_REG_NO_PATTERN.match(value):
+            raise ValueError("เลขทะเบียนนิติบุคคล/พาณิชย์ต้องเป็นตัวเลข 13 หลัก")
+        return value
+
+    @field_validator("branch_no", mode="before")
+    @classmethod
+    def _normalize_branch_no(cls, value: Any) -> str:
+        if value is None:
+            return ""
+        if not isinstance(value, str):
+            raise ValueError("เลขสาขาต้องเป็นข้อความหรือค่าว่าง")
+        if value.strip() == "":
+            return ""
+        if not REGISTRY_BRANCH_NO_PATTERN.match(value):
+            raise ValueError("เลขสาขาต้องเป็นตัวเลข 5 หลัก (เช่น '00082') หรือค่าว่าง")
+        return value
+
+    @field_validator("tsic_code", mode="before")
+    @classmethod
+    def _validate_tsic_code(cls, value: Any) -> str:
+        if not isinstance(value, str) or not REGISTRY_TSIC_PATTERN.match(value):
+            raise ValueError("รหัสประเภทธุรกิจ (TSIC) ต้องเป็นตัวเลข 5 หลัก")
+        return value
+
+    @field_validator("owner_name", "district_th", "subdistrict_th", mode="before")
+    @classmethod
+    def _normalize_optional_text(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("ข้อมูลข้อความต้องเป็น string หรือ None")
+        cleaned = value.strip()
+        return cleaned if cleaned else None
+
+    @property
+    def is_active(self) -> bool:
+        return self.status == "ยังดำเนินกิจการ"
+
+
+class RegistryHolidayRecord(BaseModel):
+    holiday_date: date
+    holiday_name: str = Field(min_length=1)
+    holiday_type: Literal["national", "substitute", "observance", "shopping_event"]
+
+    @field_validator("holiday_name", mode="before")
+    @classmethod
+    def _strip_holiday_name(cls, value: Any) -> str:
+        if not isinstance(value, str):
+            raise ValueError("ชื่อวันหยุดต้องเป็นข้อความ")
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("ชื่อวันหยุดต้องไม่ว่างเปล่า")
+        return cleaned
+
+    @property
+    def is_official_holiday(self) -> bool:
+        return self.holiday_type in {"national", "substitute"}
+
+
+class RegistryIssue(BaseModel):
+    record_key: str
+    issue_type: Literal[
+        "invalid_row",
+        "status_date_mismatch",
+        "closed_establishment",
+        "duplicate_store_name",
+        "duplicate_holiday_date",
+        "non_official_holiday",
+        "source_fallback_search_api",
+    ]
+    count: int = 1
+    detail: str
+
+
+class RegistryDataQuality(BaseModel):
+    establishment_source: Literal["csv_cp874", "search_api_json", "database"] = "csv_cp874"
+    nationwide_csv_rows: int = 0
+    ubon_total_rows: int = 0
+    ubon_active_rows: int = 0
+    ubon_closed_rows: int = 0
+    holiday_total_rows_all_years: int = 0
+    holiday_year_rows: int = 0
+    holiday_unique_dates: int = 0
+    official_holiday_dates: int = 0
+    shopping_event_rows: int = 0
+    observance_rows: int = 0
+    issues: List[RegistryIssue] = Field(default_factory=list)
+
+
+class RegistryUbonReportResponse(BaseModel):
+    province: str = "อุบลราชธานี"
+    holiday_year: int = 2025
+    establishments: List[RegistryEstablishmentRecord] = Field(default_factory=list)
+    holidays: List[RegistryHolidayRecord] = Field(default_factory=list)
+    data_quality: RegistryDataQuality = Field(default_factory=RegistryDataQuality)
+    synced_at: datetime | None = None
+    upstream_warning: str | None = None
