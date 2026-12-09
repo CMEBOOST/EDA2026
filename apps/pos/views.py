@@ -1,3 +1,4 @@
+import logging
 from collections import defaultdict
 from datetime import timedelta, timezone
 from typing import Any
@@ -6,11 +7,16 @@ from django.db import DatabaseError
 from django.shortcuts import render
 from pydantic import ValidationError
 
-from core.schemas import PosUbonReportResponse
+from apps.registry import services as registry_services
+from core.schemas import PosStoreRecord, PosUbonReportResponse
 from core.settings import settings
 
 from . import services
 
+logger = logging.getLogger(__name__)
+
+UBON_PROVINCE_TH = "อุบลราชธานี"
+UBON_PROVINCE_CODE = "34"
 TH_TZ = timezone(timedelta(hours=7))
 THAI_MONTHS = [
     "ม.ค.",
@@ -43,11 +49,65 @@ def _sanitize_text(text: str) -> str:
     return text
 
 
+def _get_pos_store_location(
+    store: PosStoreRecord | None,
+    year: int,
+) -> tuple[dict[str, Any] | None, str | None]:
+    if store is None or store.province_code != UBON_PROVINCE_CODE:
+        return None, "ไม่พบสาขา POS ในจังหวัดอุบลราชธานีสำหรับแสดงตำแหน่ง"
+    if not store.registry_branch_no:
+        return None, "ไม่มีรหัสสาขาทะเบียนสำหรับยืนยันตำแหน่งร้าน POS"
+
+    try:
+        registry_report, _ = registry_services.get_registry_ubon_data(
+            year=year,
+            force_refresh=False,
+        )
+    except (RuntimeError, DatabaseError, ValidationError, ValueError) as exc:
+        logger.warning(
+            "ไม่สามารถยืนยันตำแหน่งสาขา POS จาก Registry ได้: %s",
+            _sanitize_text(str(exc)),
+        )
+        return None, "ไม่สามารถยืนยันตำแหน่งสาขาจากทะเบียนพาณิชย์ได้ในขณะนี้"
+
+    matches = [
+        establishment
+        for establishment in registry_report.establishments
+        if establishment.branch_no == store.registry_branch_no
+        and establishment.province == UBON_PROVINCE_TH
+        and establishment.is_active
+    ]
+    if not matches:
+        return (
+            None,
+            f"ไม่พบสาขาทะเบียน {store.registry_branch_no} ในจังหวัดอุบลราชธานี",
+        )
+    if len(matches) > 1:
+        return (
+            None,
+            f"พบสาขาทะเบียน {store.registry_branch_no} มากกว่าหนึ่งรายการ จึงไม่แสดงแผนที่",
+        )
+
+    establishment = matches[0]
+    return {
+        "store_name": store.store_name,
+        "registry_store_name": establishment.store_name,
+        "branch_no": establishment.branch_no,
+        "address": establishment.address_th,
+        "latitude": establishment.latitude,
+        "longitude": establishment.longitude,
+    }, None
+
+
 def _build_pos_context(
     report: PosUbonReportResponse,
     data_from: str,
 ) -> dict[str, Any]:
     store = report.stores[0] if report.stores else None
+    store_location, store_location_error = _get_pos_store_location(
+        store=store,
+        year=report.year,
+    )
     customer_by_id = {c.customer_id: c for c in report.customers}
 
     # สถิติใบเสร็จ รายเดือน รายชั่วโมง วิธีชำระเงิน และเชื่อมสมาชิก/รหัสหมู่บ้าน
@@ -236,6 +296,8 @@ def _build_pos_context(
     return {
         "report": report,
         "store": store,
+        "store_location": store_location,
+        "store_location_error": store_location_error,
         "data_from": data_from,
         "error_message": None,
         "stats": stats,
@@ -259,6 +321,8 @@ def get_pos(request):
         context = {
             "report": None,
             "store": None,
+            "store_location": None,
+            "store_location_error": None,
             "data_from": "error",
             "error_message": clean_err or "ไม่สามารถดึงข้อมูลระบบขายหน้าร้าน (POS) ได้ในขณะนี้",
             "stats": None,

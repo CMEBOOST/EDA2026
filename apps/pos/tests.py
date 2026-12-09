@@ -9,6 +9,8 @@ from core.schemas import (
     PosStoreRecord,
     PosTransactionRecord,
     PosUbonReportResponse,
+    RegistryEstablishmentRecord,
+    RegistryUbonReportResponse,
 )
 from apps.pos.models import (
     PosCustomer,
@@ -386,6 +388,10 @@ from django.urls import reverse
 class PosViewTests(TestCase):
     def setUp(self):
         cache.clear()
+        self.registry_patcher = patch("apps.registry.services.get_registry_ubon_data")
+        self.mock_registry = self.registry_patcher.start()
+        self.addCleanup(self.registry_patcher.stop)
+        self.mock_registry.return_value = (self._sample_registry_report(), "database")
 
     def _sample_pos_report(self, warning: str | None = None) -> PosUbonReportResponse:
         return PosUbonReportResponse(
@@ -550,3 +556,83 @@ class PosViewTests(TestCase):
         self.assertEqual(r3.status_code, 200)
         self.assertEqual(r3.context["data_from"], "error")
         self.assertNotIn("pos-products-data", r3.content.decode("utf-8"))
+
+    def _sample_registry_report(self) -> RegistryUbonReportResponse:
+        return RegistryUbonReportResponse(
+            province="อุบลราชธานี",
+            establishments=[
+                RegistryEstablishmentRecord(
+                    source_seq=19,
+                    registration_no="0345561000123",
+                    branch_no="00082",
+                    entity_type="นิติบุคคล",
+                    store_name="EDA ไฮเปอร์ อุบลราชธานี 1",
+                    tsic_code="47111",
+                    business_type_th="ซูเปอร์มาร์เก็ต",
+                    address_th="เลขที่ 221 หมู่ 11 ถ.พหลโยธิน ต.แสนสุข อ.วารินชำราบ จ.อุบลราชธานี",
+                    province="อุบลราชธานี",
+                    latitude=15.191959,
+                    longitude=104.874347,
+                    registered_date="2017-09-13",
+                    status="ยังดำเนินกิจการ",
+                )
+            ],
+        )
+
+    @patch("apps.pos.views.services.get_pos_ubon_data")
+    def test_pos_view_shows_leaflet_for_matching_registry_branch(
+        self, mock_pos
+    ):
+        mock_pos.return_value = (self._sample_pos_report(), "database")
+
+        response = self.client.get(reverse("pos"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'id="pos-store-map"')
+        self.assertContains(response, "pos-store-location-data")
+        self.assertContains(
+            response,
+            "เลขที่ 221 หมู่ 11 ถ.พหลโยธิน ต.แสนสุข อ.วารินชำราบ จ.อุบลราชธานี",
+        )
+        self.assertContains(response, "15.191959")
+        self.assertContains(response, "104.874347")
+        self.mock_registry.assert_called_once_with(year=2025, force_refresh=False)
+
+    @patch("apps.pos.views.services.get_pos_ubon_data")
+    def test_pos_view_does_not_map_ambiguous_registry_branch(
+        self, mock_pos
+    ):
+        mock_pos.return_value = (self._sample_pos_report(), "database")
+        report = self._sample_registry_report()
+        duplicate = report.establishments[0].model_copy(
+            update={
+                "source_seq": 20,
+                "registration_no": "0345561000456",
+                "store_name": "สถานประกอบการอีกแห่ง",
+                "latitude": 15.2,
+            }
+        )
+        self.mock_registry.return_value = (
+            report.model_copy(update={"establishments": [report.establishments[0], duplicate]}),
+            "database",
+        )
+
+        response = self.client.get(reverse("pos"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'id="pos-store-map-unavailable"')
+        self.assertNotContains(response, 'id="pos-store-map"')
+
+    @patch("apps.pos.views.services.get_pos_ubon_data")
+    def test_registry_failure_keeps_pos_page_available_without_map(
+        self, mock_pos
+    ):
+        mock_pos.return_value = (self._sample_pos_report(), "database")
+        self.mock_registry.side_effect = RuntimeError("Registry unavailable")
+
+        response = self.client.get(reverse("pos"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNotNone(response.context["stats"])
+        self.assertContains(response, 'id="pos-store-map-unavailable"')
+        self.assertNotContains(response, 'id="pos-store-map"')
