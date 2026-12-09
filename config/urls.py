@@ -29,6 +29,7 @@ urlpatterns = [
     path('traffic/', include("apps.traffic.urls")),
     path('telco/', include("apps.telco.urls")),
     path('registry/', include("apps.registry.urls")),
+    path('hospital/', include("apps.hospital.urls")),
 ]
 
 if settings.DEBUG:

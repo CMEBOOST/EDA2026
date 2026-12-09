@@ -617,3 +617,182 @@ class RegistryUbonReportResponse(BaseModel):
     data_quality: RegistryDataQuality = Field(default_factory=RegistryDataQuality)
     synced_at: datetime | None = None
     upstream_warning: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Hospital (sim-hospital) — โรงพยาบาล ผู้ป่วย และการมารับบริการ (FHIR R4 อย่างย่อ)
+# ---------------------------------------------------------------------------
+HOSPITAL_CODE_PATTERN = re.compile(r"\A(\d{2})\d{3}\Z")
+HOSPITAL_VILLAGE_CODE_PATTERN = re.compile(r"\A\d{8}\Z")
+
+
+class HospitalOrganizationRecord(BaseModel):
+    hospital_code: str
+    province_code: str = ""
+    name: str = Field(min_length=1)
+    hospital_type: str = Field(min_length=1)
+    province: str = Field(min_length=1)
+    latitude: float = Field(ge=5.0, le=21.0)
+    longitude: float = Field(ge=97.0, le=106.0)
+    beds: int | None = Field(default=None, ge=0)
+
+    @field_validator("latitude", "longitude", "beds", mode="before")
+    @classmethod
+    def _reject_bool_numbers(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("ค่าพิกัดและจำนวนเตียงต้องไม่ใช่ boolean")
+        return value
+
+    @model_validator(mode="before")
+    @classmethod
+    def _validate_and_extract_province_code(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        hcode = data.get("hospital_code")
+        if not isinstance(hcode, str):
+            raise ValueError("hospital_code ต้องเป็นข้อความตัวเลข 5 หลัก")
+        m = HOSPITAL_CODE_PATTERN.match(hcode)
+        if not m:
+            raise ValueError(f"hospital_code '{hcode}' ต้องเป็นตัวเลข 5 หลัก")
+        extracted = m.group(1)
+        given = data.get("province_code")
+        if given not in (None, "") and given != extracted:
+            raise ValueError(
+                f"province_code '{given}' ไม่ตรงกับรหัสจังหวัด '{extracted}' ใน hospital_code '{hcode}'"
+            )
+        out = dict(data)
+        out["province_code"] = extracted
+        return out
+
+
+class HospitalPatientRecord(BaseModel):
+    patient_id: str = Field(min_length=3)
+    hospital_code: str
+    hn: str = Field(min_length=1)
+    person_key: str = Field(min_length=1)
+    gender: Literal["male", "female", "other", "unknown"] = "unknown"
+    birth_date: date | None = None
+    village_code: str | None = None
+    insurance_scheme: str | None = None
+    registered_date: date | None = None
+
+    @field_validator("hospital_code", mode="before")
+    @classmethod
+    def _validate_hospital_code(cls, value: Any) -> str:
+        if not isinstance(value, str) or not HOSPITAL_CODE_PATTERN.match(value):
+            raise ValueError("hospital_code ต้องเป็นตัวเลข 5 หลัก")
+        return value
+
+    @field_validator("patient_id", "hn", "person_key", mode="before")
+    @classmethod
+    def _validate_required_strings(cls, value: Any) -> str:
+        if not isinstance(value, str):
+            raise ValueError("รหัสผู้ป่วยและ person_key ต้องเป็นข้อความ")
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("รหัสผู้ป่วยและ person_key ต้องไม่ว่างเปล่า")
+        return cleaned
+
+    @field_validator("village_code", mode="before")
+    @classmethod
+    def _validate_village_code(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("village_code ต้องเป็นข้อความตัวเลข 8 หลักหรือ None")
+        if value.strip() == "":
+            return None
+        if not HOSPITAL_VILLAGE_CODE_PATTERN.match(value):
+            raise ValueError(f"village_code '{value}' ต้องเป็นตัวเลข 8 หลัก")
+        return value
+
+    @field_validator("insurance_scheme", mode="before")
+    @classmethod
+    def _normalize_insurance(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("สิทธิการรักษาต้องเป็นข้อความหรือ None")
+        cleaned = value.strip()
+        return cleaned if cleaned else None
+
+
+class HospitalEncounterRecord(BaseModel):
+    encounter_id: str = Field(min_length=1)
+    hospital_code: str
+    patient_id: str = Field(min_length=3)
+    encounter_class: Literal["OPD", "ER", "IPD"]
+    status: str = Field(min_length=1)
+    start_time: datetime
+    icd10_raw: str | None = None
+    icd10_code: str | None = None
+    diagnosis_th: str | None = None
+    cost_baht: int | None = Field(default=None, ge=0)
+
+    @field_validator("hospital_code", mode="before")
+    @classmethod
+    def _validate_hospital_code(cls, value: Any) -> str:
+        if not isinstance(value, str) or not HOSPITAL_CODE_PATTERN.match(value):
+            raise ValueError("hospital_code ต้องเป็นตัวเลข 5 หลัก")
+        return value
+
+    @field_validator("cost_baht", mode="before")
+    @classmethod
+    def _reject_bool_cost(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("ค่ารักษาต้องเป็นจำนวนเต็มหรือ None ไม่ใช่ boolean")
+        return value
+
+
+class HospitalIssue(BaseModel):
+    record_key: str
+    issue_type: Literal[
+        "icd10_format_mixed",
+        "invalid_icd10",
+        "multi_hn_person",
+        "person_demographics_conflict",
+        "registered_before_birth",
+        "village_out_of_province",
+        "orphan_encounter",
+        "out_of_year",
+        "missing_value",
+    ]
+    count: int = 1
+    detail: str
+
+
+class HospitalOrganizationQuality(BaseModel):
+    hospital_code: str
+    patient_hn_count: int = Field(ge=0)
+    encounter_count: int = Field(ge=0)
+    dotted_icd10_count: int = Field(ge=0)
+    undotted_icd10_count: int = Field(ge=0)
+
+
+class HospitalDataQuality(BaseModel):
+    nationwide_org_count: int = 0
+    ubon_org_count: int = 0
+    total_patient_hn_rows: int = 0
+    unique_person_count: int = 0
+    multi_hn_person_count: int = 0
+    active_2025_hn_count: int = 0
+    active_2025_person_count: int = 0
+    registered_before_birth_count: int = 0
+    ubon_prefix_village_hn_count: int = 0
+    out_of_province_village_hn_count: int = 0
+    total_encounter_rows: int = 0
+    raw_distinct_icd10_count: int = 0
+    normalized_distinct_icd10_count: int = 0
+    organizations: List[HospitalOrganizationQuality] = Field(default_factory=list)
+    issues: List[HospitalIssue] = Field(default_factory=list)
+
+
+class HospitalUbonReportResponse(BaseModel):
+    province: str = "อุบลราชธานี"
+    year: int = 2025
+    organizations: List[HospitalOrganizationRecord] = Field(default_factory=list)
+    patients: List[HospitalPatientRecord] = Field(default_factory=list)
+    encounters: List[HospitalEncounterRecord] = Field(default_factory=list)
+    data_quality: HospitalDataQuality = Field(default_factory=HospitalDataQuality)
+    synced_at: datetime | None = None
+    upstream_warning: str | None = None
