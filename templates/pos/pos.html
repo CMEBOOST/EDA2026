@@ -3,6 +3,21 @@
 {% block title %}วิเคราะห์กำลังซื้อหน้าร้าน (POS) - จ.อุบลราชธานี{% endblock %}
 
 {% block content %}
+<link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+/>
+
+<style>
+    .leaflet-container {
+        position: relative;
+        z-index: 0;
+        isolation: isolate;
+        font-family: inherit;
+    }
+</style>
+
 <div class="space-y-8">
     <!-- 1. แถบสถานะแหล่งข้อมูล เวลาซิงค์ และปุ่มรีเฟรช -->
     <div class="flex flex-wrap items-center justify-between gap-3">
@@ -144,6 +159,38 @@
             {% endif %}
         </div>
     </div>
+
+    <section class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div class="mb-4">
+            <h2 class="text-lg font-bold text-slate-900">ตำแหน่งสาขา POS ที่ยืนยันได้</h2>
+            {% if store_location %}
+            <p class="mt-1 text-sm text-slate-600">
+                {{ store_location.store_name }} · ทะเบียนพาณิชย์: {{ store_location.registry_store_name }}
+            </p>
+            <p class="mt-1 text-xs text-slate-500">
+                {{ store_location.address }} · รหัสสาขาทะเบียน {{ store_location.branch_no }}
+            </p>
+            {% endif %}
+        </div>
+        {% if store_location %}
+        {{ store_location|json_script:"pos-store-location-data" }}
+        <div
+            id="pos-store-map"
+            class="w-full overflow-hidden rounded-xl border border-slate-200"
+            style="height: 360px;"
+            role="region"
+            aria-label="แผนที่ตำแหน่งสาขา POS"
+        ></div>
+        {% else %}
+        <div
+            id="pos-store-map-unavailable"
+            class="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"
+            role="status"
+        >
+            {{ store_location_error|default:"ไม่มีตำแหน่งที่ยืนยันได้สำหรับสาขานี้" }}
+        </div>
+        {% endif %}
+    </section>
 
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -361,9 +408,47 @@
 </div>
 
 {% if report and stats %}
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" crossorigin="anonymous"></script>
 <script>
+    function escapeHtml(value) {
+        return String(value ?? "")
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#39;");
+    }
+
     document.addEventListener("DOMContentLoaded", function () {
+        const storeLocationEl = document.getElementById("pos-store-location-data");
+        const mapElement = document.getElementById("pos-store-map");
+        if (storeLocationEl && mapElement && typeof L === "undefined") {
+            mapElement.textContent = "ไม่สามารถโหลดแผนที่ได้ กรุณาลองใหม่ภายหลัง";
+        } else if (storeLocationEl && mapElement) {
+            try {
+                const storeLocation = JSON.parse(storeLocationEl.textContent);
+                const coordinates = [
+                    Number(storeLocation.latitude),
+                    Number(storeLocation.longitude),
+                ];
+                const map = L.map("pos-store-map").setView(coordinates, 15);
+                L.tileLayer(
+                    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+                    { attribution: "Tiles &copy; Esri" }
+                ).addTo(map);
+                L.marker(coordinates).addTo(map).bindPopup(
+                    `<strong>${escapeHtml(storeLocation.store_name)}</strong>` +
+                    `<br>${escapeHtml(storeLocation.registry_store_name)}` +
+                    `<br>${escapeHtml(storeLocation.address)}` +
+                    `<br>รหัสสาขาทะเบียน ${escapeHtml(storeLocation.branch_no)}`
+                ).openPopup();
+            } catch (err) {
+                console.error("Failed to render POS store map:", err);
+                mapElement.textContent = "ไม่สามารถแสดงแผนที่ได้ กรุณาลองใหม่ภายหลัง";
+            }
+        }
+
         const chartsEl = document.getElementById("pos-charts-data");
         const prodsEl = document.getElementById("pos-products-data");
         if (!chartsEl || !prodsEl) return;
@@ -376,15 +461,6 @@
         } catch (err) {
             console.error("Failed to parse POS JSON payload:", err);
             return;
-        }
-
-        function escapeHtml(value) {
-            return String(value ?? "")
-                .replace(/&/g, "&amp;")
-                .replace(/</g, "&lt;")
-                .replace(/>/g, "&gt;")
-                .replace(/"/g, "&quot;")
-                .replace(/'/g, "&#39;");
         }
 
         // ==========================================
