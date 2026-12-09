@@ -481,3 +481,463 @@ class TelcoUbonReportResponse(BaseModel):
     data_quality: TelcoDataQuality = Field(default_factory=TelcoDataQuality)
     synced_at: datetime | None = None
     upstream_warning: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Registry (sim-registry) — ทะเบียนพาณิชย์ (TIS-620/cp874 + JSON) และปฏิทินวันหยุด
+# ---------------------------------------------------------------------------
+REGISTRY_REG_NO_PATTERN = re.compile(r"\A\d{13}\Z")
+REGISTRY_BRANCH_NO_PATTERN = re.compile(r"\A\d{5}\Z")
+REGISTRY_TSIC_PATTERN = re.compile(r"\A\d{5}\Z")
+
+
+class RegistryEstablishmentRecord(BaseModel):
+    source_seq: int = Field(ge=1)
+    registration_no: str
+    branch_no: str = ""
+    entity_type: Literal["บุคคลธรรมดา", "นิติบุคคล"]
+    owner_name: str | None = None
+    store_name: str = Field(min_length=1)
+    tsic_code: str
+    business_type_th: str = Field(min_length=1)
+    address_th: str = Field(min_length=1)
+    district_th: str | None = None
+    subdistrict_th: str | None = None
+    province: str = Field(min_length=1)
+    latitude: float = Field(ge=5.0, le=21.0)
+    longitude: float = Field(ge=97.0, le=106.0)
+    registered_date: date
+    status: Literal["ยังดำเนินกิจการ", "เลิกกิจการ"]
+    dissolved_date: date | None = None
+
+    @field_validator("source_seq", "latitude", "longitude", mode="before")
+    @classmethod
+    def _reject_bool_numbers(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("ค่าตัวเลขหรือพิกัดต้องไม่ใช่ boolean")
+        return value
+
+    @field_validator("registration_no", mode="before")
+    @classmethod
+    def _validate_registration_no(cls, value: Any) -> str:
+        if not isinstance(value, str) or not REGISTRY_REG_NO_PATTERN.match(value):
+            raise ValueError("เลขทะเบียนนิติบุคคล/พาณิชย์ต้องเป็นตัวเลข 13 หลัก")
+        return value
+
+    @field_validator("branch_no", mode="before")
+    @classmethod
+    def _normalize_branch_no(cls, value: Any) -> str:
+        if value is None:
+            return ""
+        if not isinstance(value, str):
+            raise ValueError("เลขสาขาต้องเป็นข้อความหรือค่าว่าง")
+        if value.strip() == "":
+            return ""
+        if not REGISTRY_BRANCH_NO_PATTERN.match(value):
+            raise ValueError("เลขสาขาต้องเป็นตัวเลข 5 หลัก (เช่น '00082') หรือค่าว่าง")
+        return value
+
+    @field_validator("tsic_code", mode="before")
+    @classmethod
+    def _validate_tsic_code(cls, value: Any) -> str:
+        if not isinstance(value, str) or not REGISTRY_TSIC_PATTERN.match(value):
+            raise ValueError("รหัสประเภทธุรกิจ (TSIC) ต้องเป็นตัวเลข 5 หลัก")
+        return value
+
+    @field_validator("owner_name", "district_th", "subdistrict_th", mode="before")
+    @classmethod
+    def _normalize_optional_text(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("ข้อมูลข้อความต้องเป็น string หรือ None")
+        cleaned = value.strip()
+        return cleaned if cleaned else None
+
+    @property
+    def is_active(self) -> bool:
+        return self.status == "ยังดำเนินกิจการ"
+
+
+class RegistryHolidayRecord(BaseModel):
+    holiday_date: date
+    holiday_name: str = Field(min_length=1)
+    holiday_type: Literal["national", "substitute", "observance", "shopping_event"]
+
+    @field_validator("holiday_name", mode="before")
+    @classmethod
+    def _strip_holiday_name(cls, value: Any) -> str:
+        if not isinstance(value, str):
+            raise ValueError("ชื่อวันหยุดต้องเป็นข้อความ")
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("ชื่อวันหยุดต้องไม่ว่างเปล่า")
+        return cleaned
+
+    @property
+    def is_official_holiday(self) -> bool:
+        return self.holiday_type in {"national", "substitute"}
+
+
+class RegistryIssue(BaseModel):
+    record_key: str
+    issue_type: Literal[
+        "invalid_row",
+        "status_date_mismatch",
+        "closed_establishment",
+        "duplicate_store_name",
+        "duplicate_holiday_date",
+        "non_official_holiday",
+        "source_fallback_search_api",
+    ]
+    count: int = 1
+    detail: str
+
+
+class RegistryDataQuality(BaseModel):
+    establishment_source: Literal["csv_cp874", "search_api_json", "database"] = "csv_cp874"
+    nationwide_csv_rows: int = 0
+    ubon_total_rows: int = 0
+    ubon_active_rows: int = 0
+    ubon_closed_rows: int = 0
+    holiday_total_rows_all_years: int = 0
+    holiday_year_rows: int = 0
+    holiday_unique_dates: int = 0
+    official_holiday_dates: int = 0
+    shopping_event_rows: int = 0
+    observance_rows: int = 0
+    issues: List[RegistryIssue] = Field(default_factory=list)
+
+
+class RegistryUbonReportResponse(BaseModel):
+    province: str = "อุบลราชธานี"
+    holiday_year: int = 2025
+    establishments: List[RegistryEstablishmentRecord] = Field(default_factory=list)
+    holidays: List[RegistryHolidayRecord] = Field(default_factory=list)
+    data_quality: RegistryDataQuality = Field(default_factory=RegistryDataQuality)
+    synced_at: datetime | None = None
+    upstream_warning: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Hospital (sim-hospital) — โรงพยาบาล ผู้ป่วย และการมารับบริการ (FHIR R4 อย่างย่อ)
+# ---------------------------------------------------------------------------
+HOSPITAL_CODE_PATTERN = re.compile(r"\A(\d{2})\d{3}\Z")
+HOSPITAL_VILLAGE_CODE_PATTERN = re.compile(r"\A\d{8}\Z")
+
+
+class HospitalOrganizationRecord(BaseModel):
+    hospital_code: str
+    province_code: str = ""
+    name: str = Field(min_length=1)
+    hospital_type: str = Field(min_length=1)
+    province: str = Field(min_length=1)
+    latitude: float = Field(ge=5.0, le=21.0)
+    longitude: float = Field(ge=97.0, le=106.0)
+    beds: int | None = Field(default=None, ge=0)
+
+    @field_validator("latitude", "longitude", "beds", mode="before")
+    @classmethod
+    def _reject_bool_numbers(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("ค่าพิกัดและจำนวนเตียงต้องไม่ใช่ boolean")
+        return value
+
+    @model_validator(mode="before")
+    @classmethod
+    def _validate_and_extract_province_code(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        hcode = data.get("hospital_code")
+        if not isinstance(hcode, str):
+            raise ValueError("hospital_code ต้องเป็นข้อความตัวเลข 5 หลัก")
+        m = HOSPITAL_CODE_PATTERN.match(hcode)
+        if not m:
+            raise ValueError(f"hospital_code '{hcode}' ต้องเป็นตัวเลข 5 หลัก")
+        extracted = m.group(1)
+        given = data.get("province_code")
+        if given not in (None, "") and given != extracted:
+            raise ValueError(
+                f"province_code '{given}' ไม่ตรงกับรหัสจังหวัด '{extracted}' ใน hospital_code '{hcode}'"
+            )
+        out = dict(data)
+        out["province_code"] = extracted
+        return out
+
+
+class HospitalPatientRecord(BaseModel):
+    patient_id: str = Field(min_length=3)
+    hospital_code: str
+    hn: str = Field(min_length=1)
+    person_key: str = Field(min_length=1)
+    gender: Literal["male", "female", "other", "unknown"] = "unknown"
+    birth_date: date | None = None
+    village_code: str | None = None
+    insurance_scheme: str | None = None
+    registered_date: date | None = None
+
+    @field_validator("hospital_code", mode="before")
+    @classmethod
+    def _validate_hospital_code(cls, value: Any) -> str:
+        if not isinstance(value, str) or not HOSPITAL_CODE_PATTERN.match(value):
+            raise ValueError("hospital_code ต้องเป็นตัวเลข 5 หลัก")
+        return value
+
+    @field_validator("patient_id", "hn", "person_key", mode="before")
+    @classmethod
+    def _validate_required_strings(cls, value: Any) -> str:
+        if not isinstance(value, str):
+            raise ValueError("รหัสผู้ป่วยและ person_key ต้องเป็นข้อความ")
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("รหัสผู้ป่วยและ person_key ต้องไม่ว่างเปล่า")
+        return cleaned
+
+    @field_validator("village_code", mode="before")
+    @classmethod
+    def _validate_village_code(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("village_code ต้องเป็นข้อความตัวเลข 8 หลักหรือ None")
+        if value.strip() == "":
+            return None
+        if not HOSPITAL_VILLAGE_CODE_PATTERN.match(value):
+            raise ValueError(f"village_code '{value}' ต้องเป็นตัวเลข 8 หลัก")
+        return value
+
+    @field_validator("insurance_scheme", mode="before")
+    @classmethod
+    def _normalize_insurance(cls, value: Any) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("สิทธิการรักษาต้องเป็นข้อความหรือ None")
+        cleaned = value.strip()
+        return cleaned if cleaned else None
+
+
+class HospitalEncounterRecord(BaseModel):
+    encounter_id: str = Field(min_length=1)
+    hospital_code: str
+    patient_id: str = Field(min_length=3)
+    encounter_class: Literal["OPD", "ER", "IPD"]
+    status: str = Field(min_length=1)
+    start_time: datetime
+    icd10_raw: str | None = None
+    icd10_code: str | None = None
+    diagnosis_th: str | None = None
+    cost_baht: int | None = Field(default=None, ge=0)
+
+    @field_validator("hospital_code", mode="before")
+    @classmethod
+    def _validate_hospital_code(cls, value: Any) -> str:
+        if not isinstance(value, str) or not HOSPITAL_CODE_PATTERN.match(value):
+            raise ValueError("hospital_code ต้องเป็นตัวเลข 5 หลัก")
+        return value
+
+    @field_validator("cost_baht", mode="before")
+    @classmethod
+    def _reject_bool_cost(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("ค่ารักษาต้องเป็นจำนวนเต็มหรือ None ไม่ใช่ boolean")
+        return value
+
+
+class HospitalIssue(BaseModel):
+    record_key: str
+    issue_type: Literal[
+        "icd10_format_mixed",
+        "invalid_icd10",
+        "multi_hn_person",
+        "person_demographics_conflict",
+        "registered_before_birth",
+        "village_out_of_province",
+        "orphan_encounter",
+        "out_of_year",
+        "missing_value",
+    ]
+    count: int = 1
+    detail: str
+
+
+class HospitalOrganizationQuality(BaseModel):
+    hospital_code: str
+    patient_hn_count: int = Field(ge=0)
+    encounter_count: int = Field(ge=0)
+    dotted_icd10_count: int = Field(ge=0)
+    undotted_icd10_count: int = Field(ge=0)
+
+
+class HospitalDataQuality(BaseModel):
+    nationwide_org_count: int = 0
+    ubon_org_count: int = 0
+    total_patient_hn_rows: int = 0
+    unique_person_count: int = 0
+    multi_hn_person_count: int = 0
+    active_2025_hn_count: int = 0
+    active_2025_person_count: int = 0
+    registered_before_birth_count: int = 0
+    ubon_prefix_village_hn_count: int = 0
+    out_of_province_village_hn_count: int = 0
+    total_encounter_rows: int = 0
+    raw_distinct_icd10_count: int = 0
+    normalized_distinct_icd10_count: int = 0
+    organizations: List[HospitalOrganizationQuality] = Field(default_factory=list)
+    issues: List[HospitalIssue] = Field(default_factory=list)
+
+
+class HospitalUbonReportResponse(BaseModel):
+    province: str = "อุบลราชธานี"
+    year: int = 2025
+    organizations: List[HospitalOrganizationRecord] = Field(default_factory=list)
+    patients: List[HospitalPatientRecord] = Field(default_factory=list)
+    encounters: List[HospitalEncounterRecord] = Field(default_factory=list)
+    data_quality: HospitalDataQuality = Field(default_factory=HospitalDataQuality)
+    synced_at: datetime | None = None
+    upstream_warning: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Fire (sim-fire) — สถานีดับเพลิงและเหตุเพลิงไหม้รายเดือน (Legacy XML, ปี พ.ศ.)
+# ---------------------------------------------------------------------------
+FIRE_STATION_ID_PATTERN = re.compile(r"\AFS(\d{2})\d{2,}\Z")
+
+
+class FireStationRecord(BaseModel):
+    station_id: str
+    province_code: str = ""
+    station_name: str = Field(min_length=1)
+    province_name_th: str = Field(min_length=1)
+    latitude: float = Field(ge=5.0, le=21.0)
+    longitude: float = Field(ge=97.0, le=106.0)
+    fire_engines: int = Field(ge=0)
+
+    @field_validator("latitude", "longitude", "fire_engines", mode="before")
+    @classmethod
+    def _reject_bool_numbers(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("ค่าพิกัดและจำนวนรถดับเพลิงต้องไม่ใช่ boolean")
+        return value
+
+    @model_validator(mode="before")
+    @classmethod
+    def _validate_and_extract_province_code(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        sid = data.get("station_id")
+        if not isinstance(sid, str):
+            raise ValueError("station_id ต้องเป็นข้อความ")
+        m = FIRE_STATION_ID_PATTERN.match(sid)
+        if not m:
+            raise ValueError(f"station_id '{sid}' ต้องตรงรูปแบบ FS<รหัสจังหวัด><ลำดับ>")
+        extracted = m.group(1)
+        given = data.get("province_code")
+        if given not in (None, "") and given != extracted:
+            raise ValueError(
+                f"province_code '{given}' ไม่ตรงกับรหัสจังหวัด '{extracted}' ใน station_id '{sid}'"
+            )
+        out = dict(data)
+        out["province_code"] = extracted
+        return out
+
+
+class FireIncidentRecord(BaseModel):
+    incident_id: int = Field(ge=1)
+    reported_at: datetime
+    report_channel: str = Field(min_length=1)
+    latitude: float = Field(ge=5.0, le=21.0)
+    longitude: float = Field(ge=97.0, le=106.0)
+    coords_swapped: bool = False
+    province_name_th: str = Field(min_length=1)
+    incident_type: str = Field(min_length=1)
+    cause: str = Field(min_length=1)
+    station_id: str
+    response_minutes: float | None = Field(default=None, ge=0.0)
+    duration_minutes: int = Field(ge=0)
+    injuries: int = Field(ge=0)
+    deaths: int = Field(ge=0)
+    damage_baht: int = Field(ge=0)
+    cluster_primary_id: int = Field(ge=1)
+    is_duplicate_report: bool = False
+
+    @field_validator(
+        "incident_id",
+        "latitude",
+        "longitude",
+        "response_minutes",
+        "duration_minutes",
+        "injuries",
+        "deaths",
+        "damage_baht",
+        "cluster_primary_id",
+        mode="before",
+    )
+    @classmethod
+    def _reject_bool_numbers(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("ค่าตัวเลขในรายงานเพลิงไหม้ต้องไม่ใช่ boolean")
+        return value
+
+    @field_validator("station_id", mode="before")
+    @classmethod
+    def _validate_station_id(cls, value: Any) -> str:
+        if not isinstance(value, str) or not FIRE_STATION_ID_PATTERN.match(value):
+            raise ValueError("station_id ต้องตรงรูปแบบ FS<รหัสจังหวัด><ลำดับ>")
+        return value
+
+    @field_validator("reported_at")
+    @classmethod
+    def _require_timezone_aware(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("reported_at ต้องระบุเขตเวลา (timezone-aware)")
+        return value
+
+
+class FireIssue(BaseModel):
+    record_key: str
+    issue_type: Literal[
+        "swapped_coordinates",
+        "duplicate_incident_report",
+        "missing_response_minutes",
+        "zero_incident_month",
+        "orphan_station_reference",
+    ]
+    count: int = 1
+    detail: str
+
+
+class FireStationQuality(BaseModel):
+    station_id: str
+    raw_report_count: int = Field(ge=0)
+    unique_event_count: int = Field(ge=0)
+    duplicate_report_count: int = Field(ge=0)
+    missing_response_count: int = Field(ge=0)
+    swapped_coords_count: int = Field(ge=0)
+
+
+class FireDataQuality(BaseModel):
+    expected_months: int = 12
+    fetched_months: int = 0
+    nationwide_station_count: int = 0
+    ubon_station_count: int = 0
+    nationwide_incident_rows: int = 0
+    raw_incident_rows: int = 0
+    unique_event_count: int = 0
+    duplicate_report_rows: int = 0
+    swapped_coords_rows: int = 0
+    raw_missing_response_rows: int = 0
+    primary_missing_response_events: int = 0
+    stations: List[FireStationQuality] = Field(default_factory=list)
+    issues: List[FireIssue] = Field(default_factory=list)
+
+
+class FireUbonReportResponse(BaseModel):
+    province: str = "อุบลราชธานี"
+    year: int = 2025
+    year_be: int = 2568
+    stations: List[FireStationRecord] = Field(default_factory=list)
+    incidents: List[FireIncidentRecord] = Field(default_factory=list)
+    data_quality: FireDataQuality = Field(default_factory=FireDataQuality)
+    synced_at: datetime | None = None
+    upstream_warning: str | None = None
