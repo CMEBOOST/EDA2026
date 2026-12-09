@@ -796,3 +796,148 @@ class HospitalUbonReportResponse(BaseModel):
     data_quality: HospitalDataQuality = Field(default_factory=HospitalDataQuality)
     synced_at: datetime | None = None
     upstream_warning: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# Fire (sim-fire) — สถานีดับเพลิงและเหตุเพลิงไหม้รายเดือน (Legacy XML, ปี พ.ศ.)
+# ---------------------------------------------------------------------------
+FIRE_STATION_ID_PATTERN = re.compile(r"\AFS(\d{2})\d{2,}\Z")
+
+
+class FireStationRecord(BaseModel):
+    station_id: str
+    province_code: str = ""
+    station_name: str = Field(min_length=1)
+    province_name_th: str = Field(min_length=1)
+    latitude: float = Field(ge=5.0, le=21.0)
+    longitude: float = Field(ge=97.0, le=106.0)
+    fire_engines: int = Field(ge=0)
+
+    @field_validator("latitude", "longitude", "fire_engines", mode="before")
+    @classmethod
+    def _reject_bool_numbers(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("ค่าพิกัดและจำนวนรถดับเพลิงต้องไม่ใช่ boolean")
+        return value
+
+    @model_validator(mode="before")
+    @classmethod
+    def _validate_and_extract_province_code(cls, data: Any) -> Any:
+        if not isinstance(data, dict):
+            return data
+        sid = data.get("station_id")
+        if not isinstance(sid, str):
+            raise ValueError("station_id ต้องเป็นข้อความ")
+        m = FIRE_STATION_ID_PATTERN.match(sid)
+        if not m:
+            raise ValueError(f"station_id '{sid}' ต้องตรงรูปแบบ FS<รหัสจังหวัด><ลำดับ>")
+        extracted = m.group(1)
+        given = data.get("province_code")
+        if given not in (None, "") and given != extracted:
+            raise ValueError(
+                f"province_code '{given}' ไม่ตรงกับรหัสจังหวัด '{extracted}' ใน station_id '{sid}'"
+            )
+        out = dict(data)
+        out["province_code"] = extracted
+        return out
+
+
+class FireIncidentRecord(BaseModel):
+    incident_id: int = Field(ge=1)
+    reported_at: datetime
+    report_channel: str = Field(min_length=1)
+    latitude: float = Field(ge=5.0, le=21.0)
+    longitude: float = Field(ge=97.0, le=106.0)
+    coords_swapped: bool = False
+    province_name_th: str = Field(min_length=1)
+    incident_type: str = Field(min_length=1)
+    cause: str = Field(min_length=1)
+    station_id: str
+    response_minutes: float | None = Field(default=None, ge=0.0)
+    duration_minutes: int = Field(ge=0)
+    injuries: int = Field(ge=0)
+    deaths: int = Field(ge=0)
+    damage_baht: int = Field(ge=0)
+    cluster_primary_id: int = Field(ge=1)
+    is_duplicate_report: bool = False
+
+    @field_validator(
+        "incident_id",
+        "latitude",
+        "longitude",
+        "response_minutes",
+        "duration_minutes",
+        "injuries",
+        "deaths",
+        "damage_baht",
+        "cluster_primary_id",
+        mode="before",
+    )
+    @classmethod
+    def _reject_bool_numbers(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("ค่าตัวเลขในรายงานเพลิงไหม้ต้องไม่ใช่ boolean")
+        return value
+
+    @field_validator("station_id", mode="before")
+    @classmethod
+    def _validate_station_id(cls, value: Any) -> str:
+        if not isinstance(value, str) or not FIRE_STATION_ID_PATTERN.match(value):
+            raise ValueError("station_id ต้องตรงรูปแบบ FS<รหัสจังหวัด><ลำดับ>")
+        return value
+
+    @field_validator("reported_at")
+    @classmethod
+    def _require_timezone_aware(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("reported_at ต้องระบุเขตเวลา (timezone-aware)")
+        return value
+
+
+class FireIssue(BaseModel):
+    record_key: str
+    issue_type: Literal[
+        "swapped_coordinates",
+        "duplicate_incident_report",
+        "missing_response_minutes",
+        "zero_incident_month",
+        "orphan_station_reference",
+    ]
+    count: int = 1
+    detail: str
+
+
+class FireStationQuality(BaseModel):
+    station_id: str
+    raw_report_count: int = Field(ge=0)
+    unique_event_count: int = Field(ge=0)
+    duplicate_report_count: int = Field(ge=0)
+    missing_response_count: int = Field(ge=0)
+    swapped_coords_count: int = Field(ge=0)
+
+
+class FireDataQuality(BaseModel):
+    expected_months: int = 12
+    fetched_months: int = 0
+    nationwide_station_count: int = 0
+    ubon_station_count: int = 0
+    nationwide_incident_rows: int = 0
+    raw_incident_rows: int = 0
+    unique_event_count: int = 0
+    duplicate_report_rows: int = 0
+    swapped_coords_rows: int = 0
+    raw_missing_response_rows: int = 0
+    primary_missing_response_events: int = 0
+    stations: List[FireStationQuality] = Field(default_factory=list)
+    issues: List[FireIssue] = Field(default_factory=list)
+
+
+class FireUbonReportResponse(BaseModel):
+    province: str = "อุบลราชธานี"
+    year: int = 2025
+    year_be: int = 2568
+    stations: List[FireStationRecord] = Field(default_factory=list)
+    incidents: List[FireIncidentRecord] = Field(default_factory=list)
+    data_quality: FireDataQuality = Field(default_factory=FireDataQuality)
+    synced_at: datetime | None = None
+    upstream_warning: str | None = None

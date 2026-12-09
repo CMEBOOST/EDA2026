@@ -1,0 +1,802 @@
+{% extends "base.html" %}
+
+{% block title %}อัคคีภัยและสถานีดับเพลิง (Legacy XML) - จ.อุบลราชธานี{% endblock %}
+
+{% block content %}
+<!-- Leaflet CSS -->
+<link
+    rel="stylesheet"
+    href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+    crossorigin=""
+/>
+
+<style>
+    .leaflet-container {
+        position: relative;
+        z-index: 0;
+        isolation: isolate;
+        font-family: inherit;
+    }
+</style>
+
+<div class="space-y-8">
+    <!-- 1. แถบสถานะแหล่งข้อมูล เวลาซิงค์ และปุ่มรีเฟรช -->
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+            {% if data_from == "api" %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
+                <span class="w-2 h-2 mr-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                แหล่งข้อมูล: สดจาก Legacy XML Web Service
+            </span>
+            {% elif data_from == "cache" %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">
+                <span class="w-2 h-2 mr-1.5 rounded-full bg-blue-500"></span>
+                แหล่งข้อมูล: แคช (Cache)
+            </span>
+            {% elif data_from == "database" %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-indigo-100 text-indigo-800">
+                <span class="w-2 h-2 mr-1.5 rounded-full bg-indigo-500"></span>
+                แหล่งข้อมูล: ฐานข้อมูลในเครื่อง (SQLite)
+            </span>
+            {% else %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-rose-100 text-rose-800">
+                <span class="w-2 h-2 mr-1.5 rounded-full bg-rose-500"></span>
+                สถานะ: ดึงข้อมูลไม่สำเร็จ (Error)
+            </span>
+            {% endif %}
+
+            {% if report and report.synced_at %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-700">
+                ซิงค์ล่าสุด: {{ report.synced_at|date:"d/m/Y H:i:s" }} UTC
+            </span>
+            {% endif %}
+
+            {% if stats %}
+            <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-slate-100 text-slate-800">
+                พ.ศ. {{ report.year_be }} ({{ stats.fetched_months }}/{{ stats.expected_months }} เดือน XML) · {{ stats.unique_event_count }} เหตุการณ์จริง (จาก {{ stats.raw_report_count }} รายงาน)
+            </span>
+            {% endif %}
+        </div>
+
+        <a
+            href="{% url 'fire' %}?refresh=1"
+            class="inline-flex items-center rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 shadow-sm hover:bg-slate-50 transition"
+        >
+            ↻ ซิงค์ข้อมูลใหม่จาก Fire XML API
+        </a>
+    </div>
+
+    <!-- Header & Breadcrumb -->
+    <div>
+        <nav class="mb-2 flex items-center space-x-2 text-sm text-slate-500">
+            <a href="/" class="hover:text-blue-600">หน้าหลัก</a>
+            <span>/</span>
+            <span class="text-slate-800 font-medium">อัคคีภัยและสถานีดับเพลิง (Fire XML)</span>
+        </nav>
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div>
+                <h1 class="text-2xl lg:text-3xl font-bold text-slate-900 tracking-tight">
+                    สถิติเหตุเพลิงไหม้ ความปลอดภัยอาคาร และสถานีดับเพลิง พ.ศ. {{ report.year_be|default:"2568" }} (จ.อุบลราชธานี)
+                </h1>
+                <p class="mt-1 text-sm text-slate-600">
+                    วิเคราะห์ความเสี่ยงอัคคีภัยในเขตเมืองรอบโซนทำเล ระยะตอบสนองของสถานีดับเพลิง และฤดูกาลเผาในที่โล่งซึ่งเป็นต้นตอฝุ่น PM2.5
+                </p>
+            </div>
+            {% if stats %}
+            <div class="flex items-center space-x-2">
+                <span class="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-orange-100 text-orange-900">
+                    <span class="w-2 h-2 mr-1.5 rounded-full bg-orange-500"></span>
+                    Legacy XML · Deduplicated {{ stats.raw_report_count }} → {{ stats.unique_event_count }} เหตุ
+                </span>
+            </div>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- กล่องแจ้งเตือน Error -->
+    {% if error_message %}
+    <div class="rounded-2xl border border-rose-200 bg-rose-50 p-6 shadow-sm">
+        <div class="flex items-start space-x-3">
+            <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-600 text-white font-bold text-sm">
+                !
+            </div>
+            <div class="space-y-2">
+                <h2 class="text-base font-bold text-rose-900">ไม่สามารถแสดงข้อมูลอัคคีภัยได้ในขณะนี้</h2>
+                <p class="text-sm text-rose-800 leading-relaxed">{{ error_message }}</p>
+                <div class="pt-1">
+                    <a
+                        href="{% url 'fire' %}?refresh=1"
+                        class="inline-flex items-center rounded-lg bg-rose-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700 transition"
+                    >
+                        ลองซิงค์ข้อมูลใหม่อีกครั้ง
+                    </a>
+                </div>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    {% if report and stats %}
+    {% if report.upstream_warning %}
+    <div class="rounded-2xl border border-amber-300 bg-amber-50 p-4 shadow-sm">
+        <div class="flex items-start space-x-3">
+            <span class="text-amber-600 font-bold text-base">⚠️</span>
+            <div class="text-xs sm:text-sm text-amber-900 leading-relaxed">
+                <span class="font-bold">แจ้งเตือนแหล่งข้อมูลต้นทาง:</span>
+                {{ report.upstream_warning }}
+            </div>
+        </div>
+    </div>
+    {% endif %}
+
+    <!-- 2. การ์ดบริบท Layer 2 -->
+    <div class="rounded-2xl border border-orange-200/90 bg-gradient-to-r from-orange-50/90 to-rose-50/40 p-5 shadow-sm">
+        <div class="space-y-1.5">
+            <div class="inline-flex flex-wrap items-center gap-2">
+                <span class="px-2.5 py-0.5 rounded-md text-xs font-bold bg-orange-700 text-white">
+                    Layer 2: Building Safety &amp; Seasonal Smoke Hazard
+                </span>
+                <span class="text-xs font-semibold text-orange-950">
+                    ข้อมูลประเมินความเสี่ยงอาคารพาณิชย์ ประกันภัยสต็อกสินค้า และต้นตอฝุ่นควัน (ไม่นำไปบวกปนในสูตรคะแนนตัดสินหลัก)
+                </span>
+            </div>
+            <p class="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                ข้อมูลชุดนี้ให้ข้อค้นพบสำคัญ 2 ด้านต่อร้านสินค้านำเข้าและอาหารพรีเมียม: <strong>(1) ความปลอดภัยอาคารในเขตเมือง</strong> — เหตุเพลิงไหม้ <code>บ้านเรือน</code> ทั้ง {{ stats.structure_fire_events }} ครั้งคิดเป็น <strong>{{ stats.structure_damage_pct }}%</strong> ของมูลค่าความเสียหายทั้งจังหวัด (จากประกอบอาหารและไฟฟ้าลัดวงจร) โดยมีสถานีดับเพลิง <code>FS3402</code> ดูแลโซนใกล้ห้องเช่า (2.22–5.72 กม.) และ <strong>(2) ฤดูกาลเผาในที่โล่ง</strong> — เหตุเพลิงไหม้กระจุกตัวในเดือน ก.พ.–เม.ย. ถึง <strong>{{ stats.dry_season_pct }}%</strong> สอดคล้องกับช่วงฝุ่น PM2.5 สูงและผู้ป่วยโรคทางเดินหายใจ
+            </p>
+        </div>
+    </div>
+
+    <!-- 3. KPI Cards 4 ช่อง -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">เหตุเพลิงไหม้จริง (Deduplicated)</p>
+            <div class="mt-2 flex items-baseline gap-2">
+                <span class="text-3xl font-extrabold text-orange-700">{{ stats.unique_event_count }}</span>
+                <span class="text-sm font-medium text-slate-500">เหตุการณ์จริง</span>
+            </div>
+            <p class="mt-2 text-xs text-slate-600">
+                คัดใบแจ้งซ้ำออก <strong>{{ stats.duplicate_report_count }}</strong> ใบ (จาก {{ stats.raw_report_count }} รายงาน) · ก.พ.–เม.ย. <strong>{{ stats.dry_season_pct }}%</strong>
+            </p>
+        </div>
+
+        <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">สถานีดับเพลิง &amp; เวลาตอบสนอง</p>
+            <div class="mt-2 flex items-baseline gap-2">
+                <span class="text-3xl font-extrabold text-slate-900">{{ stats.avg_response_minutes|default:"-" }}</span>
+                <span class="text-sm font-medium text-slate-500">นาทีเฉลี่ย</span>
+            </div>
+            <p class="mt-2 text-xs text-slate-600">
+                {{ stats.station_count }} สถานี ({{ stats.total_fire_engines }} คัน) · มีเวลาตอบสนอง {{ stats.valid_response_events }}/{{ stats.unique_event_count }} เหตุ
+            </p>
+        </div>
+
+        <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <p class="text-xs font-semibold uppercase tracking-wider text-slate-500">ความเสียหายและผลกระทบจริง</p>
+            <div class="mt-2 flex items-baseline gap-2">
+                <span class="text-2xl font-extrabold text-rose-700">฿{{ stats.total_damage_baht }}</span>
+            </div>
+            <p class="mt-2 text-xs text-slate-600">
+                บาดเจ็บ <strong>{{ stats.total_injuries }}</strong> คน · เสียชีวิต <strong>{{ stats.total_deaths }}</strong> คน (ไม่นับเบิ้ลใบแจ้งซ้ำ)
+            </p>
+        </div>
+
+        <div class="rounded-2xl border border-rose-200 bg-white p-5 shadow-sm">
+            <p class="text-xs font-semibold uppercase tracking-wider text-rose-800">เพลิงไหม้บ้านเรือน/อาคารในเมือง</p>
+            <div class="mt-2 flex items-baseline gap-2">
+                <span class="text-3xl font-extrabold text-rose-700">{{ stats.structure_fire_events }}</span>
+                <span class="text-sm font-medium text-slate-500">เหตุ ({{ stats.structure_damage_pct }}% ของมูลค่าเสียหาย)</span>
+            </div>
+            <p class="mt-2 text-xs text-slate-600">
+                เสียหายรวม <strong>฿{{ stats.structure_fire_damage_baht }}</strong> (ประกอบอาหาร / ไฟฟ้าลัดวงจร)
+            </p>
+        </div>
+    </div>
+
+    <!-- 4. แผนที่ Leaflet (Esri) + การ์ดสรุปสถานีดับเพลิง -->
+    <div class="grid grid-cols-1 xl:grid-cols-3 gap-6">
+        <div class="xl:col-span-2 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-base font-bold text-slate-900">แผนที่สถานีดับเพลิงและจุดเกิดเหตุเพลิงไหม้จริง ({{ stats.unique_event_count }} เหตุการณ์)</h2>
+                    <p class="text-xs text-slate-500">แก้พิกัดที่สลับแกน (#5360) และยุบรวมจุดแจ้งซ้ำเรียบร้อยแล้ว คลิกหมุดเพื่อดูรายละเอียด</p>
+                </div>
+                <div class="flex flex-wrap items-center gap-3 text-xs">
+                    <span class="inline-flex items-center gap-1.5 font-semibold text-indigo-900">
+                        <span class="inline-block w-3.5 h-3.5 rounded-full bg-indigo-700 ring-2 ring-indigo-200"></span> สถานีดับเพลิง
+                    </span>
+                    <span class="inline-flex items-center gap-1.5 font-semibold text-rose-800">
+                        <span class="inline-block w-3 h-3 rounded-full bg-rose-600"></span> บ้านเรือน
+                    </span>
+                    <span class="inline-flex items-center gap-1.5 font-semibold text-orange-800">
+                        <span class="inline-block w-3 h-3 rounded-full bg-orange-500"></span> ไฟไหม้หญ้า/ไร่/ป่า
+                    </span>
+                    <span class="inline-flex items-center gap-1.5 font-semibold text-slate-700">
+                        <span class="inline-block w-3 h-3 rounded-full bg-slate-600"></span> กองขยะ / ยานพาหนะ
+                    </span>
+                </div>
+            </div>
+            <div id="fireMap" class="h-96 w-full rounded-xl border border-slate-200"></div>
+        </div>
+
+        <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm flex flex-col justify-between space-y-4">
+            <div class="space-y-3">
+                <div>
+                    <h2 class="text-base font-bold text-slate-900">สถานีดับเพลิงใน จ.อุบลราชธานี ({{ stats.station_count }} แห่ง)</h2>
+                    <p class="text-xs text-slate-500">กำลังรถดับเพลิง เวลาตอบสนองเฉลี่ย และภาระงานรายสถานี</p>
+                </div>
+
+                {% for st in stations_summary %}
+                <div class="rounded-xl border {% if st.station_id == 'FS3402' %}border-orange-300 bg-orange-50/70{% else %}border-slate-200 bg-slate-50{% endif %} p-4 space-y-1.5">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="text-sm font-bold text-slate-900">{{ st.station_name }}</span>
+                        <span class="px-2 py-0.5 rounded-full text-[11px] font-bold {% if st.station_id == 'FS3402' %}bg-orange-600 text-white{% else %}bg-indigo-100 text-indigo-900{% endif %}">
+                            {{ st.station_id }} · {{ st.fire_engines }} คัน
+                        </span>
+                    </div>
+                    <p class="text-xs text-slate-700">
+                        รับผิดชอบ <strong>{{ st.unique_event_count }}</strong> เหตุจริง ({{ st.raw_report_count }} รายงาน{% if st.duplicate_report_count %}, ซ้ำ {{ st.duplicate_report_count }}{% endif %}) · บ้านเรือน <strong>{{ st.structure_events }}</strong> เหตุ
+                    </p>
+                    <p class="text-xs text-slate-600">
+                        เวลาตอบสนองเฉลี่ย <strong>{{ st.avg_response_minutes|default:"-" }}</strong> นาที · ความเสียหายรวม ฿{{ st.total_damage_baht }}
+                    </p>
+                    <p class="text-[11px] text-slate-500">
+                        พิกัด: <code>{{ st.latitude|floatformat:6 }}, {{ st.longitude|floatformat:6 }}</code>
+                        {% if st.station_id == "FS3402" %}· <strong>ใกล้โซนห้องเช่าที่สุด (2.22–5.72 กม.)</strong>{% endif %}
+                    </p>
+                </div>
+                {% endfor %}
+            </div>
+
+            <div class="rounded-xl border border-rose-100 bg-rose-50/60 p-3.5 text-xs text-rose-950 space-y-1">
+                <p class="font-bold">🧯 ข้อเสนอแนะด้านบริหารความเสี่ยงร้านค้า:</p>
+                <p class="leading-relaxed">
+                    ควรติดตั้งระบบตัดไฟอัตโนมัติ ถังดับเพลิงชนิด Clean Agent สำหรับโซนตู้แช่ไวน์/ชีสนำเข้า และระบบเครื่องกรองอากาศ HEPA รับมือฝุ่นควันจากการเผาในที่โล่งช่วง ก.พ.–เม.ย.
+                </p>
+            </div>
+        </div>
+    </div>
+
+    <!-- 5. ตัวเลือกสถานี + กราฟ EDA 4 มุมมอง -->
+    <div class="space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-3.5 shadow-sm">
+            <div>
+                <h2 class="text-base font-bold text-slate-900">กราฟวิเคราะห์ฤดูกาล สาเหตุ และช่องทางแจ้งเหตุอัคคีภัย (EDA 4 มุมมอง)</h2>
+                <p class="text-xs text-slate-500">คำนวณจากเหตุการณ์จริงที่ยุบรวมแล้วเพื่อป้องกันการนับเบิ้ล สามารถสลับดูรายสถานีรับผิดชอบได้</p>
+            </div>
+            <div class="flex items-center gap-2">
+                <label for="fireScopeSelect" class="text-xs font-semibold text-slate-700">ขอบเขตสถานี:</label>
+                <select id="fireScopeSelect" class="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium">
+                    <option value="ALL">รวมทั้งจังหวัด ({{ stats.station_count }} สถานี)</option>
+                    {% for st in stations_summary %}
+                    <option value="{{ st.station_id }}">{{ st.station_id }} — {{ st.station_name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <h3 class="text-sm font-bold text-slate-900">1. จำนวนเหตุเพลิงไหม้จริงรายเดือน (พ.ศ. {{ report.year_be }}) แยกตามประเภท</h3>
+                <p class="mb-3 text-xs text-slate-500">สะท้อนฤดูเผาในที่โล่งช่วงแล้ง (ก.พ.–เม.ย.) เทียบกับฤดูฝน (ส.ค. 0 เหตุ)</p>
+                <div class="h-72"><canvas id="monthlyFireChart"></canvas></div>
+            </div>
+
+            <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <h3 class="text-sm font-bold text-slate-900">2. จำนวนเหตุเทียบมูลค่าความเสียหายแยกตามสาเหตุ</h3>
+                <p class="mb-3 text-xs text-slate-500">เผาในที่โล่งเกิดบ่อยที่สุด แต่ประกอบอาหารและไฟฟ้าลัดวงจรสร้างความเสียหายต่อครั้งสูงกว่ามาก</p>
+                <div class="h-72"><canvas id="causeDamageChart"></canvas></div>
+            </div>
+
+            <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <h3 class="text-sm font-bold text-slate-900">3. ช่องทางการแจ้งเหตุ (ใบแจ้งหลัก vs ใบแจ้งซ้ำข้ามช่องทาง)</h3>
+                <p class="mb-3 text-xs text-slate-500">แสดงสัดส่วนการแจ้งผ่านสายด่วน 199, แอปพลิเคชัน และวิทยุสื่อสาร รวมถึงใบแจ้งซ้ำที่ถูกคัดกรอง</p>
+                <div class="h-72"><canvas id="channelChart"></canvas></div>
+            </div>
+
+            <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+                <h3 class="text-sm font-bold text-slate-900">4. ช่วงเวลาเกิดเหตุเพลิงไหม้รายชั่วโมงตลอดวัน (00:00–23:00 น.)</h3>
+                <p class="mb-3 text-xs text-slate-500">เขตเวลาไทย (+07:00) แสดงช่วงเวลาที่เกิดเหตุสูงสุดของจังหวัด</p>
+                <div class="h-72"><canvas id="hourlyFireChart"></canvas></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 6. รายงานตรวจสอบคุณภาพข้อมูล (Data Quality Audit) -->
+    <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+                <h2 class="text-base font-bold text-slate-900">รายงานตรวจสอบคุณภาพข้อมูล Legacy XML (Data Quality Audit)</h2>
+                <p class="text-xs text-slate-500">
+                    ตรวจจับพิกัดสลับแกน (lat/lon), การแจ้งเหตุซ้ำข้ามช่องทาง, แท็ก <code>&lt;response_minutes&gt;</code> ว่าง และเดือนฤดูฝนที่ไม่มีเหตุ
+                </p>
+            </div>
+            <span class="px-3 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-900">
+                พบประเด็นที่จัดการแล้ว {{ quality_issues|length }} รายการ
+            </span>
+        </div>
+
+        {% if quality_issues %}
+        <div class="overflow-x-auto">
+            <table class="min-w-full text-left text-xs">
+                <thead class="border-b border-slate-200 bg-slate-50 text-slate-600">
+                    <tr>
+                        <th class="px-3 py-2.5 font-semibold">ประเภทประเด็น</th>
+                        <th class="px-3 py-2.5 font-semibold">คีย์อ้างอิง</th>
+                        <th class="px-3 py-2.5 font-semibold text-right">จำนวน</th>
+                        <th class="px-3 py-2.5 font-semibold">รายละเอียดและวิธีจัดการ</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    {% for iss in quality_issues %}
+                    <tr class="hover:bg-slate-50/80">
+                        <td class="px-3 py-2.5 font-semibold text-slate-800 whitespace-nowrap">{{ iss.issue_label }}</td>
+                        <td class="px-3 py-2.5 font-mono text-slate-700 whitespace-nowrap">{{ iss.record_key }}</td>
+                        <td class="px-3 py-2.5 text-right font-semibold text-slate-800">{{ iss.count }}</td>
+                        <td class="px-3 py-2.5 text-slate-600">{{ iss.detail }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="text-xs text-emerald-700 font-medium">ไม่พบปัญหาคุณภาพข้อมูลเพิ่มเติม</p>
+        {% endif %}
+    </div>
+
+    <!-- 7. ตารางสำรวจเหตุเพลิงไหม้ (สลับดูเหตุจริง vs รายงานดิบทั้งหมด) -->
+    <div class="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+                <h2 class="text-base font-bold text-slate-900">ตารางสำรวจบันทึกเหตุเพลิงไหม้ จ.อุบลราชธานี</h2>
+                <p class="text-xs text-slate-500">คลิกหัวตารางเพื่อเรียงลำดับ (ค่าว่างแสดงท้ายสุดเสมอ) และสลับดูระหว่างเหตุการณ์จริงที่ยุบรวมแล้วกับแถว XML ดิบ</p>
+            </div>
+            <span id="fireResultCount" class="text-xs font-semibold text-slate-600"></span>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+            <select id="fireModeFilter" class="rounded-lg border border-orange-300 bg-orange-50/60 px-3 py-2 text-xs font-semibold text-orange-950">
+                <option value="UNIQUE">เฉพาะเหตุการณ์จริง ({{ stats.unique_event_count }} เหตุ)</option>
+                <option value="RAW">รวมใบแจ้งซ้ำทั้งหมด ({{ stats.raw_report_count }} รายงาน XML)</option>
+                <option value="ANOMALY">เฉพาะแถวที่มีประเด็น Data Quality</option>
+            </select>
+            <select id="fireStationFilter" class="rounded-lg border border-slate-300 px-3 py-2 text-xs">
+                <option value="ALL">ทุกสถานีดับเพลิง</option>
+                {% for st in stations_summary %}
+                <option value="{{ st.station_id }}">{{ st.station_id }} — {{ st.station_name }}</option>
+                {% endfor %}
+            </select>
+            <select id="fireTypeFilter" class="rounded-lg border border-slate-300 px-3 py-2 text-xs">
+                <option value="ALL">ทุกประเภทเหตุ</option>
+                {% for tp in type_choices %}
+                <option value="{{ tp }}">{{ tp }}</option>
+                {% endfor %}
+            </select>
+            <select id="fireCauseFilter" class="rounded-lg border border-slate-300 px-3 py-2 text-xs">
+                <option value="ALL">ทุกสาเหตุ</option>
+                {% for cs in cause_choices %}
+                <option value="{{ cs }}">{{ cs }}</option>
+                {% endfor %}
+            </select>
+            <select id="fireMonthFilter" class="rounded-lg border border-slate-300 px-3 py-2 text-xs">
+                <option value="ALL">ทุกเดือน (พ.ศ. {{ report.year_be }})</option>
+                {% for mc in months_choices %}
+                <option value="{{ mc.num }}">{{ mc.label }}</option>
+                {% endfor %}
+            </select>
+            <input
+                id="fireSearchInput"
+                type="text"
+                placeholder="ค้นหารหัส #ID / ช่องทาง..."
+                class="rounded-lg border border-slate-300 px-3 py-2 text-xs focus:border-orange-600 focus:outline-none"
+            />
+        </div>
+
+        <div class="overflow-x-auto">
+            <table class="min-w-full text-left text-xs">
+                <thead class="border-b border-slate-200 bg-slate-50 text-slate-600">
+                    <tr>
+                        <th data-sort="incident_id" class="cursor-pointer px-3 py-2.5 font-semibold hover:text-orange-700">รหัสเหตุ ↕</th>
+                        <th data-sort="reported_at_iso" class="cursor-pointer px-3 py-2.5 font-semibold hover:text-orange-700">วันเวลาแจ้งเหตุ (พ.ศ.) ↕</th>
+                        <th data-sort="station_id" class="cursor-pointer px-3 py-2.5 font-semibold hover:text-orange-700">สถานี ↕</th>
+                        <th data-sort="incident_type" class="cursor-pointer px-3 py-2.5 font-semibold hover:text-orange-700">ประเภท / สาเหตุ ↕</th>
+                        <th data-sort="report_channel" class="cursor-pointer px-3 py-2.5 font-semibold hover:text-orange-700">ช่องทางแจ้งเหตุ ↕</th>
+                        <th data-sort="disp_response" class="cursor-pointer px-3 py-2.5 font-semibold text-right hover:text-orange-700">ถึงที่เกิดเหตุ (นาที) ↕</th>
+                        <th data-sort="disp_duration" class="cursor-pointer px-3 py-2.5 font-semibold text-right hover:text-orange-700">ดับเพลิง (นาที) ↕</th>
+                        <th data-sort="disp_damage" class="cursor-pointer px-3 py-2.5 font-semibold text-right hover:text-orange-700">ความเสียหาย (฿) ↕</th>
+                    </tr>
+                </thead>
+                <tbody id="fireTableBody" class="divide-y divide-slate-100"></tbody>
+            </table>
+        </div>
+    </div>
+
+    {{ stations_summary|json_script:"fire-stations-data" }}
+    {{ events_map_payload|json_script:"fire-events-map-data" }}
+    {{ charts_payload|json_script:"fire-charts-data" }}
+    {{ incidents_table_payload|json_script:"fire-incidents-table-data" }}
+    {% endif %}
+</div>
+
+{% if report and stats %}
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<script>
+(function () {
+    const stationsData = JSON.parse(document.getElementById("fire-stations-data").textContent || "[]");
+    const eventsMapData = JSON.parse(document.getElementById("fire-events-map-data").textContent || "[]");
+    const chartsData = JSON.parse(document.getElementById("fire-charts-data").textContent || "{}");
+    const rawTableData = JSON.parse(document.getElementById("fire-incidents-table-data").textContent || "[]");
+
+    function escapeHtml(val) {
+        if (val === null || val === undefined) return "";
+        return String(val)
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#39;");
+    }
+
+    // 1. Leaflet Map (Esri ArcGIS World_Street_Map)
+    const mapEl = document.getElementById("fireMap");
+    if (mapEl && window.L) {
+        const map = L.map(mapEl).setView([15.20, 104.85], 10);
+        L.tileLayer(
+            "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+            {
+                maxZoom: 18,
+                attribution: "Tiles &copy; Esri &mdash; Source: Esri, HERE, Garmin, FAO, NOAA"
+            }
+        ).addTo(map);
+
+        const bounds = [];
+
+        eventsMapData.forEach(function (ev) {
+            const lat = Number(ev.latitude);
+            const lon = Number(ev.longitude);
+            if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+            bounds.push([lat, lon]);
+
+            let fill = "#f97316";
+            let stroke = "#9a3412";
+            let radius = 6;
+            if (ev.incident_type === "บ้านเรือน") {
+                fill = "#e11d48";
+                stroke = "#881337";
+                radius = 8.5;
+            } else if (ev.incident_type !== "ไฟไหม้หญ้า/ไร่/ป่า") {
+                fill = "#475569";
+                stroke = "#1e293b";
+                radius = 7;
+            }
+
+            const marker = L.circleMarker([lat, lon], {
+                radius: radius,
+                fillColor: fill,
+                color: ev.any_coords_swapped ? "#7c3aed" : stroke,
+                weight: ev.any_coords_swapped || ev.report_count > 1 ? 2.5 : 1.5,
+                opacity: 1,
+                fillOpacity: 0.85
+            }).addTo(map);
+
+            const respTxt = ev.response_minutes !== null && ev.response_minutes !== undefined
+                ? Number(ev.response_minutes).toFixed(1) + " นาที"
+                : "ไม่ระบุ (None)";
+            const notes = [];
+            if (ev.report_count > 1) notes.push("ยุบรวม " + Number(ev.report_count) + " ใบแจ้งซ้ำ");
+            if (ev.any_coords_swapped) notes.push("แก้พิกัดสลับแกนอัตโนมัติ");
+
+            marker.bindPopup(
+                "<div style='font-size:12px;line-height:1.45;min-width:215px;'>" +
+                "<div style='font-weight:700;font-size:13px;color:#0f172a;'>เหตุ #" + Number(ev.cluster_primary_id) + " · " + escapeHtml(ev.incident_type) + "</div>" +
+                "<div style='color:#475569;'>สาเหตุ: " + escapeHtml(ev.cause) + " · สถานี <code>" + escapeHtml(ev.station_id) + "</code></div>" +
+                "<div style='color:#334155;margin-top:3px;'>แจ้งเมื่อ: " + escapeHtml(ev.reported_at_be) + " (" + escapeHtml(ev.channels_text) + ")</div>" +
+                "<div style='color:#334155;'>ถึงที่เกิดเหตุ: <b>" + escapeHtml(respTxt) + "</b> · ดับเพลิง " + Number(ev.duration_minutes) + " นาที</div>" +
+                "<div style='color:#be123c;font-weight:600;'>เสียหาย: ฿" + Number(ev.damage_baht).toLocaleString("th-TH") + " · บาดเจ็บ " + Number(ev.injuries) + " · เสียชีวิต " + Number(ev.deaths) + "</div>" +
+                (notes.length ? "<div style='color:#6d28d9;font-size:11px;margin-top:3px;font-weight:600;'>⚡ " + escapeHtml(notes.join(" · ")) + "</div>" : "") +
+                "</div>"
+            );
+        });
+
+        stationsData.forEach(function (st) {
+            const lat = Number(st.latitude);
+            const lon = Number(st.longitude);
+            if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+            bounds.push([lat, lon]);
+
+            const stMarker = L.circleMarker([lat, lon], {
+                radius: 11,
+                fillColor: "#4338ca",
+                color: "#eef2ff",
+                weight: 3,
+                opacity: 1,
+                fillOpacity: 0.96
+            }).addTo(map);
+
+            stMarker.bindPopup(
+                "<div style='font-size:12px;line-height:1.45;min-width:210px;'>" +
+                "<div style='font-weight:700;font-size:13px;color:#312e81;'>🚒 " + escapeHtml(st.station_name) + "</div>" +
+                "<div style='color:#475569;'>รหัส <code>" + escapeHtml(st.station_id) + "</code> · รถดับเพลิง <b>" + Number(st.fire_engines) + "</b> คัน</div>" +
+                "<div style='color:#334155;margin-top:3px;'>รับผิดชอบ: <b>" + Number(st.unique_event_count) + "</b> เหตุจริง (" + Number(st.raw_report_count) + " รายงาน)</div>" +
+                "<div style='color:#334155;'>เวลาตอบสนองเฉลี่ย: <b>" + (st.avg_response_minutes ?? "-") + "</b> นาที</div>" +
+                "</div>"
+            );
+        });
+
+        if (bounds.length > 0) {
+            map.fitBounds(bounds, { padding: [30, 30] });
+        }
+    }
+
+    // 2. Chart.js EDA Charts
+    let monthlyChart = null;
+    let causeChart = null;
+    let channelChart = null;
+    let hourlyChart = null;
+
+    if (window.Chart && chartsData.scopes && chartsData.scopes.ALL) {
+        const sc0 = chartsData.scopes.ALL;
+
+        monthlyChart = new Chart(document.getElementById("monthlyFireChart"), {
+            type: "bar",
+            data: {
+                labels: chartsData.month_labels,
+                datasets: [
+                    { label: "ไฟไหม้หญ้า/ไร่/ป่า", data: sc0.monthly_open_burn, backgroundColor: "#f97316", borderRadius: 4 },
+                    { label: "บ้านเรือน/อาคาร", data: sc0.monthly_structure, backgroundColor: "#e11d48", borderRadius: 4 },
+                    { label: "กองขยะ / ยานพาหนะ", data: sc0.monthly_other, backgroundColor: "#64748b", borderRadius: 4 }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    x: { stacked: true },
+                    y: { stacked: true, beginAtZero: true, ticks: { precision: 0 } }
+                }
+            }
+        });
+
+        causeChart = new Chart(document.getElementById("causeDamageChart"), {
+            type: "bar",
+            data: {
+                labels: sc0.cause_labels,
+                datasets: [
+                    {
+                        label: "จำนวนเหตุการณ์จริง (เหตุ)",
+                        data: sc0.cause_event_counts,
+                        backgroundColor: "#fb923c",
+                        borderRadius: 4,
+                        yAxisID: "y"
+                    },
+                    {
+                        label: "มูลค่าความเสียหายรวม (บาท)",
+                        data: sc0.cause_damage_baht,
+                        backgroundColor: "#be123c",
+                        borderRadius: 4,
+                        yAxisID: "y1"
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    y: { type: "linear", position: "left", beginAtZero: true, ticks: { precision: 0 } },
+                    y1: { type: "linear", position: "right", beginAtZero: true, grid: { drawOnChartArea: false } }
+                }
+            }
+        });
+
+        channelChart = new Chart(document.getElementById("channelChart"), {
+            type: "bar",
+            data: {
+                labels: sc0.channel_labels,
+                datasets: [
+                    { label: "ใบแจ้งหลัก (เหตุการณ์จริง)", data: sc0.channel_primary_counts, backgroundColor: "#2563eb", borderRadius: 4 },
+                    { label: "ใบแจ้งซ้ำลำดับสอง (ถูกยุบรวม)", data: sc0.channel_duplicate_counts, backgroundColor: "#f59e0b", borderRadius: 4 }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    x: { stacked: true },
+                    y: { stacked: true, beginAtZero: true, ticks: { precision: 0 } }
+                }
+            }
+        });
+
+        hourlyChart = new Chart(document.getElementById("hourlyFireChart"), {
+            type: "line",
+            data: {
+                labels: chartsData.hour_labels,
+                datasets: [
+                    {
+                        label: "จำนวนเหตุเพลิงไหม้จริง (เหตุ)",
+                        data: sc0.hourly_event_counts,
+                        borderColor: "#ea580c",
+                        backgroundColor: "rgba(234, 88, 12, 0.16)",
+                        fill: true,
+                        tension: 0.3,
+                        pointRadius: 3
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                scales: {
+                    y: { beginAtZero: true, ticks: { precision: 0 } }
+                }
+            }
+        });
+
+        const scopeSelect = document.getElementById("fireScopeSelect");
+        if (scopeSelect) {
+            scopeSelect.addEventListener("change", function () {
+                const sc = chartsData.scopes[scopeSelect.value] || chartsData.scopes.ALL;
+                monthlyChart.data.datasets[0].data = sc.monthly_open_burn;
+                monthlyChart.data.datasets[1].data = sc.monthly_structure;
+                monthlyChart.data.datasets[2].data = sc.monthly_other;
+                monthlyChart.update();
+
+                causeChart.data.labels = sc.cause_labels;
+                causeChart.data.datasets[0].data = sc.cause_event_counts;
+                causeChart.data.datasets[1].data = sc.cause_damage_baht;
+                causeChart.update();
+
+                channelChart.data.labels = sc.channel_labels;
+                channelChart.data.datasets[0].data = sc.channel_primary_counts;
+                channelChart.data.datasets[1].data = sc.channel_duplicate_counts;
+                channelChart.update();
+
+                hourlyChart.data.datasets[0].data = sc.hourly_event_counts;
+                hourlyChart.update();
+            });
+        }
+    }
+
+    // 3. Filterable & Null-Last Sortable Incidents Table
+    let sortField = "reported_at_iso";
+    let sortAsc = false;
+
+    const modeEl = document.getElementById("fireModeFilter");
+    const stEl = document.getElementById("fireStationFilter");
+    const tpEl = document.getElementById("fireTypeFilter");
+    const csEl = document.getElementById("fireCauseFilter");
+    const moEl = document.getElementById("fireMonthFilter");
+    const qEl = document.getElementById("fireSearchInput");
+    const tbody = document.getElementById("fireTableBody");
+    const countEl = document.getElementById("fireResultCount");
+
+    function renderTable() {
+        const mode = modeEl.value;
+        const stVal = stEl.value;
+        const tpVal = tpEl.value;
+        const csVal = csEl.value;
+        const moVal = moEl.value;
+        const q = (qEl.value || "").trim().toLowerCase();
+
+        const useClusterAgg = mode === "UNIQUE";
+        const prepared = rawTableData
+            .filter(function (r) {
+                if (mode === "UNIQUE" && r.is_duplicate_report) return false;
+                if (mode === "ANOMALY") {
+                    const hasIssue = r.is_duplicate_report || r.coords_swapped || r.raw_response_minutes === null;
+                    if (!hasIssue) return false;
+                }
+                if (stVal !== "ALL" && r.station_id !== stVal) return false;
+                if (tpVal !== "ALL" && r.incident_type !== tpVal) return false;
+                if (csVal !== "ALL" && r.cause !== csVal) return false;
+                if (moVal !== "ALL" && Number(r.month_num) !== Number(moVal)) return false;
+                if (q) {
+                    const hay = [
+                        "#" + r.incident_id,
+                        "#" + r.cluster_primary_id,
+                        r.station_id,
+                        r.incident_type,
+                        r.cause,
+                        r.report_channel,
+                        r.cluster_channels_text
+                    ].join(" ").toLowerCase();
+                    if (!hay.includes(q)) return false;
+                }
+                return true;
+            })
+            .map(function (r) {
+                return Object.assign({}, r, {
+                    disp_response: useClusterAgg ? r.event_response_minutes : r.raw_response_minutes,
+                    disp_duration: useClusterAgg ? r.event_duration_minutes : r.raw_duration_minutes,
+                    disp_damage: useClusterAgg ? r.event_damage_baht : r.raw_damage_baht,
+                    disp_injuries: useClusterAgg ? r.event_injuries : r.raw_injuries,
+                    disp_deaths: useClusterAgg ? r.event_deaths : r.raw_deaths
+                });
+            });
+
+        prepared.sort(function (a, b) {
+            const va = a[sortField];
+            const vb = b[sortField];
+            const aNull = va === null || va === undefined || va === "";
+            const bNull = vb === null || vb === undefined || vb === "";
+            if (aNull && bNull) return Number(a.incident_id) - Number(b.incident_id);
+            if (aNull) return 1;
+            if (bNull) return -1;
+
+            let cmp = 0;
+            if (typeof va === "number" && typeof vb === "number") {
+                cmp = va - vb;
+            } else {
+                cmp = String(va).localeCompare(String(vb), "th");
+            }
+            if (cmp === 0) return Number(a.incident_id) - Number(b.incident_id);
+            return sortAsc ? cmp : -cmp;
+        });
+
+        countEl.textContent = "แสดง " + prepared.length + " รายการ";
+
+        if (prepared.length === 0) {
+            tbody.innerHTML = "<tr><td colspan='8' class='px-3 py-6 text-center text-slate-500'>ไม่พบรายการตามตัวกรองที่เลือก</td></tr>";
+            return;
+        }
+
+        tbody.innerHTML = prepared.map(function (r) {
+            const badges = [];
+            if (r.is_duplicate_report) {
+                badges.push("<span class='ml-1 px-1.5 py-0.5 rounded bg-amber-100 text-amber-900 text-[10px] font-semibold'>ซ้ำกับ #" + Number(r.cluster_primary_id) + "</span>");
+            } else if (Number(r.cluster_report_count) > 1) {
+                badges.push("<span class='ml-1 px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-900 text-[10px] font-semibold'>รวม " + Number(r.cluster_report_count) + " ช่องทาง</span>");
+            }
+            if (r.coords_swapped) {
+                badges.push("<span class='ml-1 px-1.5 py-0.5 rounded bg-violet-100 text-violet-900 text-[10px] font-semibold'>สลับพิกัดกลับแล้ว</span>");
+            }
+
+            const respHtml = r.disp_response !== null && r.disp_response !== undefined
+                ? Number(r.disp_response).toFixed(1)
+                : "<span class='text-amber-600 font-semibold'>None</span>";
+            const chHtml = useClusterAgg && Number(r.cluster_report_count) > 1
+                ? escapeHtml(r.cluster_channels_text)
+                : escapeHtml(r.report_channel);
+            const casTxt = (Number(r.disp_injuries) > 0 || Number(r.disp_deaths) > 0)
+                ? "<div class='text-[10px] text-rose-700 font-semibold'>บาดเจ็บ " + Number(r.disp_injuries) + " · เสียชีวิต " + Number(r.disp_deaths) + "</div>"
+                : "";
+
+            return (
+                "<tr class='hover:bg-slate-50/80 " + (r.is_duplicate_report ? "bg-amber-50/30" : "") + "'>" +
+                "<td class='px-3 py-2.5 font-mono font-semibold text-slate-800 whitespace-nowrap'>#" + Number(r.incident_id) + badges.join("") + "</td>" +
+                "<td class='px-3 py-2.5 whitespace-nowrap text-slate-700'>" + escapeHtml(r.reported_at_be) + "</td>" +
+                "<td class='px-3 py-2.5 font-mono text-indigo-800 font-semibold'>" + escapeHtml(r.station_id) + "</td>" +
+                "<td class='px-3 py-2.5'><div class='font-semibold text-slate-900'>" + escapeHtml(r.incident_type) + "</div><div class='text-[11px] text-slate-500'>" + escapeHtml(r.cause) + "</div></td>" +
+                "<td class='px-3 py-2.5 text-slate-700'>" + chHtml + "</td>" +
+                "<td class='px-3 py-2.5 text-right font-mono text-slate-800'>" + respHtml + "</td>" +
+                "<td class='px-3 py-2.5 text-right font-mono text-slate-700'>" + Number(r.disp_duration) + "</td>" +
+                "<td class='px-3 py-2.5 text-right font-mono font-semibold text-slate-900'><div>" + Number(r.disp_damage).toLocaleString("th-TH") + "</div>" + casTxt + "</td>" +
+                "</tr>"
+            );
+        }).join("");
+    }
+
+    document.querySelectorAll("th[data-sort]").forEach(function (th) {
+        th.addEventListener("click", function () {
+            const f = th.getAttribute("data-sort");
+            if (sortField === f) {
+                sortAsc = !sortAsc;
+            } else {
+                sortField = f;
+                sortAsc = f === "incident_id" || f === "station_id" || f === "incident_type" || f === "report_channel";
+            }
+            renderTable();
+        });
+    });
+
+    [modeEl, stEl, tpEl, csEl, moEl, qEl].forEach(function (el) {
+        if (el) {
+            el.addEventListener("input", renderTable);
+            el.addEventListener("change", renderTable);
+        }
+    });
+    renderTable();
+})();
+</script>
+{% endif %}
+{% endblock %}

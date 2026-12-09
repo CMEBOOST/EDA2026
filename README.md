@@ -36,7 +36,8 @@ $$\text{ลูกค้าเป้าหมาย (คน)} = \text{แรง�
 | **`telco`** | ความหนาแน่นผู้ใช้งานเสาสัญญาณมือถือรายชั่วโมงปี 2025 จ.อุบลฯ (4 เสา `CT34xxxx`) | ✅ เสร็จแล้ว | ดึงไฟล์ `.jsonl.gz` 366 วัน (UTC→`+07:00`) + Retry 503 + แยกนับค่าปิดบัง `null` (726 ชม.) + แผนที่ & กราฟ EDA 4 มุมมอง |
 | **`registry`** | ทะเบียนพาณิชย์ จ.อุบลฯ (22 กิจการ รวมสาขา `00082` ของ POS `S3401`) และปฏิทินวันหยุด/แคมเปญปี 2025 (26 รายการ) | ✅ เสร็จแล้ว | ถอดรหัส `TIS-620 (cp874)` + แปลงวันที่ พ.ศ. + Fallback `/api/search` JSON คีย์ไทย + แยกวันหยุดราชการ 22 วันจากแคมเปญ `11.11`/`12.12` |
 | **`hospital`** | โรงพยาบาลและบริการสุขภาพ FHIR R4 จ.อุบลฯ (3 แห่ง, 1,057 คนไม่ซ้ำ, 2,103 Encounter ปี 2025) | ✅ เสร็จแล้ว | ตามลิงก์ `next` + SSRF/Loop Guard + Normalize ICD-10 (20→12 โรค) + รวมคนซ้ำ `person_key` + Aggregate Privacy Mode |
-| **`services เสริมอื่น`** | `fire`, `exports` ฯลฯ | ⚪ บริบทเสริม | สำหรับแสดงข้อมูลบริบทเพิ่มเติมใน Dashboard |
+| **`fire`** | สถานีดับเพลิงและเหตุเพลิงไหม้ Legacy XML จ.อุบลฯ ปี พ.ศ. 2568 (2 สถานี, 125 รายงาน → 122 เหตุจริง) | ✅ เสร็จแล้ว | Safe XML Parser + แก้พิกัดสลับแกน (`#5360`) + จัดคลัสเตอร์เหตุแจ้งซ้ำ 3 คู่ไม่ให้เบิ้ลยอดเสียหาย/เสียชีวิต + แผนที่ Esri |
+| **`services เสริมอื่น`** | `exports` ฯลฯ | ⚪ บริบทเสริม | สำหรับแสดงข้อมูลบริบทเพิ่มเติมใน Dashboard |
 
 ---
 
@@ -62,6 +63,7 @@ group4/
 │  ├─ telco/                # จัดการข้อมูลเสาสัญญาณมือถือ .jsonl.gz + Retry 503 (services.py, parsers.py, models.py)
 │  ├─ registry/             # จัดการทะเบียนพาณิชย์ TIS-620/cp874 + วันหยุดปี 2025 (services.py, parsers.py, models.py)
 │  ├─ hospital/             # จัดการข้อมูลโรงพยาบาลและผู้รับบริการ FHIR R4 (services.py, parsers.py, models.py)
+│  ├─ fire/                 # จัดการข้อมูลสถานีดับเพลิงและเหตุเพลิงไหม้ Legacy XML พ.ศ. 2568 (services.py, parsers.py, models.py)
 │  └─ integration/          # คำนวณระยะทางและจัดอันดับห้องเช่า
 ├─ templates/               # Shared HTML Templates (Tailwind CSS)
 │  ├─ base.html             # Layout หลัก (Sidebar + Header)
@@ -73,7 +75,8 @@ group4/
 │  ├─ traffic/              # หน้าเว็บวิเคราะห์ปริมาณจราจร ชั่วโมงเร่งด่วน และสัดส่วนประเภทรถ จ.อุบลฯ
 │  ├─ telco/                # หน้าเว็บวิเคราะห์ความหนาแน่นผู้ใช้งานเสาสัญญาณมือถือ จ.อุบลฯ
 │  ├─ registry/             # หน้าเว็บระบบนิเวศทะเบียนพาณิชย์ จ.อุบลฯ และปฏิทินวันหยุด/แคมเปญปี 2025
-│  └─ hospital/             # หน้าเว็บวิเคราะห์บริการสุขภาพ สิทธิการรักษา และกลุ่มโรค ICD-10 จ.อุบลฯ
+│  ├─ hospital/             # หน้าเว็บวิเคราะห์บริการสุขภาพ สิทธิการรักษา และกลุ่มโรค ICD-10 จ.อุบลฯ
+│  └─ fire/                 # หน้าเว็บวิเคราะห์สถิติอัคคีภัย ความปลอดภัยอาคาร และสถานีดับเพลิง จ.อุบลฯ
 ├─ theme/                   # Tailwind CSS Theme Application
 ├─ pyproject.toml           # การจัดการ Dependencies ด้วย uv
 ├─ uv.lock
@@ -130,6 +133,7 @@ External API / Web
 | `/telco/` | **ความหนาแน่นมือถือ (Telco)** | เสาสัญญาณ `CT34xxxx` 4 ต้นรอบโซนห้องเช่า ปี 2025 (`35,040` ชม.), แผนที่ `4G`/`5G`, กราฟความหนาแน่นผู้คนรายชั่วโมง/รายเสา และรายงานค่าที่ถูกปิดบัง (`null`) |
 | `/registry/` | **ทะเบียนพาณิชย์และวันหยุด (Registry)** | ร้านค้าในทะเบียนพาณิชย์ จ.อุบลฯ 22 แห่ง (`TIS-620/cp874`, พิกัดห้างสาขา `00082`), แผนที่ Leaflet, กราฟ EDA 4 มุมมอง และปฏิทินวันหยุด/แคมเปญปี 2025 |
 | `/hospital/` | **โรงพยาบาลและการรับบริการ (Hospital)** | โรงพยาบาล จ.อุบลฯ 3 แห่ง (`977` เตียง), สถิติผู้ป่วยไม่ซ้ำ `1,057` คน, การมารับบริการปี 2025 `2,103` ครั้ง, กราฟกลุ่มโรค ICD-10 / สิทธิการรักษา (ปราศจาก PII) |
+| `/fire/` | **อัคคีภัยและสถานีดับเพลิง (Fire)** | สถานีดับเพลิง จ.อุบลฯ 2 แห่ง (`10` คัน), เหตุเพลิงไหม้จริงปี พ.ศ. 2568 จำนวน `122` เหตุ (ยุบจาก `125` รายงาน XML), แผนที่ Esri และกราฟฤดูกาลเผาในที่โล่ง/ความปลอดภัยอาคาร |
 | `/integration/`| **การบูรณาการข้อมูล (Integration)** | คำนวณรัศมี 2 กม. และผลจัดอันดับ (กำลังพัฒนา) |
 | `/admin/` | **Django Admin** | ระบบจัดการฐานข้อมูลหลังบ้าน |
 
@@ -178,7 +182,7 @@ External API / Web
 
 7. รันชุดทดสอบระบบ (Unit Tests):
    ```powershell
-   uv run python manage.py test apps.villages.tests apps.labor.tests apps.realestate.tests apps.pos.tests apps.weather.tests apps.traffic.tests apps.telco.tests apps.registry.tests apps.hospital.tests
+   uv run python manage.py test apps.villages.tests apps.labor.tests apps.realestate.tests apps.pos.tests apps.weather.tests apps.traffic.tests apps.telco.tests apps.registry.tests apps.hospital.tests apps.fire.tests
    ```
 
 ---

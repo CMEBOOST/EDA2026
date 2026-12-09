@@ -17,6 +17,7 @@
    - และ **`telco`** (เชื่อมความหนาแน่นผู้ใช้งานมือถือรายชั่วโมง `hour_start` (`+07:00`) กับชั่วโมงของ `POS`/`Traffic` และเชื่อมเสาสัญญาณ `CT34xxxx` ทั้ง 4 ต้นกับห้องเช่าทั้ง 7 แห่งผ่านระยะทาง Haversine — คำนวณใน `integration`)
    - และ **`registry`** (ทะเบียนพาณิชย์ จ.อุบลฯ `TIS-620/cp874` เชื่อม `branch_no = "00082"` กับ `PosStore.registry_branch_no` เพื่อระบุพิกัดจริงของห้าง `S3401`, วิเคราะห์ระบบนิเวศร้านค้าที่ยังเปิดอยู่รอบห้องเช่า 2.0 กม. และเชื่อมปฏิทิน `RegistryHoliday` ปี 2025 กับ `POS`/`Traffic`/`Telco`)
    - และ **`hospital`** (ข้อมูลโรงพยาบาลและบริการสุขภาพ FHIR R4 จ.อุบลฯ 3 แห่ง เชื่อม `HospitalPatient.village_code` กับ `Village.village_code` เพื่อดูสัดส่วนสิทธิข้าราชการ/ประกันสังคมและภาระโรค NCDs/ทางเดินหายใจ และเชื่อมเวลา `start_time (+07:00)` รายวันกับ `WeatherDaily.pm25_ugm3`)
+   - และ **`fire`** (สถานีดับเพลิง 2 แห่งและบันทึกเหตุเพลิงไหม้ Legacy XML ปี พ.ศ. 2568 จ.อุบลฯ 122 เหตุการณ์จริง เชื่อมเชิงพื้นที่กับห้องเช่าทั้ง 7 แห่งเพื่อประเมินความเสี่ยงอัคคีภัยอาคารพาณิชย์ และเชื่อมเชิงเวลากับ `WeatherDaily.pm25_ugm3` & `HospitalEncounter` โรคทางเดินหายใจ `J069`)
 
 ---
 
@@ -47,6 +48,8 @@ flowchart TB
         HO["🏥 HospitalOrganization (hospital)<br/>• hospital_code (PK, 3 แห่ง รพ.อุบลฯ/ป่าตาล/คลองใหม่)<br/>• beds (รวม 977 เตียง), latitude, longitude"]
         HP["🩺 HospitalPatient (hospital)<br/>• patient_id (1,089 HN → person_key 1,057 คน)<br/>• village_code, insurance_scheme"]
         HE["📋 HospitalEncounter (hospital)<br/>• encounter_id (2,103 ครั้ง ปี 2025)<br/>• start_time (+07:00), icd10_code (12 โรค)"]
+        FS["🚒 FireStation (fire)<br/>• station_id (PK, 2 แห่ง FS3401/FS3402)<br/>• fire_engines (รวม 10 คัน), latitude, longitude"]
+        FI["🔥 FireIncident (fire)<br/>• incident_id (125 รายงาน XML → 122 เหตุจริง ปี 2568)<br/>• reported_at (+07:00), incident_type, damage_baht"]
     end
 
     RE <-->|"Spatial Join (Haversine ≤ 2.0 กม.)<br/>เทียบพิกัดห้องเช่า กับ พิกัดบริษัท"| LC
@@ -77,6 +80,10 @@ flowchart TB
     HP -->|"1 : N (ForeignKey)"| HE
     VL <-.->|"Key Join: village_code<br/>(ตรงกัน 930 HN; นอกจังหวัด 140; บ้านบ่อทอง 19)"| HP
     WD <-.->|"Daily Join: obs_date ↔ DATE(start_time +07:00)<br/>เทียบฝุ่น PM2.5 กับโรคทางเดินหายใจ (J069/J459)"| HE
+
+    FS -->|"1 : N (ForeignKey)"| FI
+    RE <-.->|"Safety & Proximity (FS3402 2.22–5.72 กม.;<br/>ไฟไหม้บ้านเรือน 6 เหตุในรัศมี ≤ 2.0 กม.)"| FI
+    WD <-.->|"Seasonal/Daily Join: obs_date ↔ DATE(reported_at +07:00)<br/>เผาในที่โล่ง ก.พ.–เม.ย. (79.5%) ↔ PM2.5"| FI
 ```
 
 ---
@@ -105,6 +112,8 @@ flowchart TB
 | **`Village` $\leftrightarrow$ `HospitalPatient`** *(ทำใน `integration`)* | **เชิงรหัส (`village_code`)** | `Village.village_code = HospitalPatient.village_code` พร้อมนับคนไม่ซ้ำด้วย `person_key` | ทะเบียนสะสม + ผู้ใช้บริการปี 2025 | **(Insight เสริม)** ดูสัดส่วนสิทธิข้าราชการ/ประกันสังคม และความชุกโรค NCDs (`I10` ความดัน, `E119` เบาหวาน) ต่อหมู่บ้านเพื่อคัดสรรสินค้าอาหารสุขภาพ (ตรงกับ `Village` 930 HN, ต่างจังหวัด 140 HN, หมู่บ้าน `34010702` ที่ถูกตัดจาก จปฐ. 19 HN) |
 | **`WeatherDaily` $\leftrightarrow$ `HospitalEncounter`** *(ทำใน `integration`)* | **เชิงเวลา (Daily)** | `WeatherDaily.obs_date = DATE(HospitalEncounter.start_time +07:00)` | **ปี ค.ศ. 2025** | **(Insight เสริม)** วิเคราะห์ความสัมพันธ์ระหว่างช่วงฝุ่น PM2.5 สูง/ฤดูฝน กับการมารับบริการโรคทางเดินหายใจ (`J069` 747 ครั้ง — อันดับ 1 หลังยุบรวม `J06.9`+`J069`) |
 | **`RealEstateListing` $\leftrightarrow$ `HospitalOrganization`** *(ทำใน `integration`)* | **เชิงพื้นที่ (Nearest)** | Haversine เทียบพิกัดห้องเช่ากับ รพ.ทั้ง 3 แห่ง (รพ.อุบลราชธานี `34028` ใกล้สุด `5.35–7.31` กม.) | ปัจจุบัน | **(Insight เสริม)** แสดงระยะเข้าถึงโรงพยาบาลหลักของจังหวัด (อยู่นอกรัศมี 2.0 กม. ทั้งหมด จึงใช้เป็นบริบทระดับหมู่บ้าน/จังหวัด) |
+| **`RealEstateListing` $\leftrightarrow$ `FireStation` / `FireIncident`** *(ทำใน `integration`)* | **เชิงพื้นที่ (Spatial Safety)** | Haversine เทียบพิกัดห้องเช่ากับสถานีดับเพลิง `FS3402` (`2.22–5.72` กม.) และเหตุเพลิงไหม้จริง (`is_duplicate_report == False`) | **ปี พ.ศ. 2568 (ค.ศ. 2025)** | **(Insight เสริม)** ประเมินความปลอดภัยอาคารและประกันภัยสต็อกสินค้านำเข้า (เหตุไฟไหม้ `บ้านเรือน` ทั้ง 6 ครั้งของจังหวัดเกิดในเขตเมือง $\le 2.0$ กม. รอบห้องเช่า เสียหายรวม 2.64 ล้านบาท = `69.5%` ของความเสียหายทั้งจังหวัด) |
+| **`FireIncident` $\leftrightarrow$ `WeatherDaily` / `HospitalEncounter`** *(ทำใน `integration`)* | **เชิงเวลา (Daily / Monthly)** | `DATE(FireIncident.reported_at +07:00)` เทียบกับ `WeatherDaily.obs_date` (`pm25_ugm3`) และ `HospitalEncounter` (`J069`) | **ปี ค.ศ. 2025** | **(Insight เสริม)** อธิบายต้นตอฝุ่นควันช่วง ก.พ.–เม.ย. (`79.5%` ของเหตุไฟไหม้เกิดจากการเผาในที่โล่ง สอดคล้องกับช่วงฝุ่น PM2.5 พุ่งสูงและยอดป่วยทางเดินหายใจ) |
 
 ---
 
@@ -121,6 +130,7 @@ flowchart TB
 | **`telco`** | `sim-telecom` (`/v1/towers` + `/v1/files/*.jsonl.gz` 366 ไฟล์ + Header `Bearer <X_API_Key>`) | `TelcoTower`, `TelcoFootfall`, `TelcoSyncMeta` | **4 เสาสัญญาณ (`CT340067`, `CT340068`, `CT340069`, `CT340130`), 35,040 แถวรายชั่วโมง ปี 2025** *(ได้รับครบ 100%)* | • ไม่มีชื่อจังหวัดใน `/v1/towers` $\rightarrow$ สกัดรหัส `"34"` จาก `tower_id` (`CT34xxxx`)<br/>• สุ่มตอบ HTTP 503 ~10% $\rightarrow$ Retry with Backoff สูงสุด 6 ครั้ง + ดึงขนาน 8 workers<br/>• ไฟล์แบ่งวันตาม UTC $\rightarrow$ ดึงตั้งแต่ `2024-12-31` (`17:00Z = 00:00+07:00`) เพื่อให้ครบปีไทย 2025<br/>• `CT340130` มี `active_users: null` 726 ชม. (ต่ำกว่าเกณฑ์ปิดบัง `< 20` คน) $\rightarrow$ แยกนับจากชั่วโมงขาดหาย ไม่แปลงเป็น 0 |
 | **`registry`** | `sim-registry` (`/download/commerce_registry.csv` `TIS-620/cp874`, `/api/search` JSON คีย์ไทยสำรอง, `/download/holidays.csv` UTF-8 — Open Data ไม่ใช้คีย์) | `RegistryEstablishment`, `RegistryHoliday`, `RegistrySyncMeta` | **22 กิจการ จ.อุบลฯ** *(เปิดอยู่ 20 / เลิกกิจการ 2, รวมสาขา `00082` = `S3401`)* และ **26 รายการวันหยุด/กิจกรรมปี 2025** *(24 วันไม่ซ้ำ: ราชการ 22 วัน + แคมเปญ `11.11`/`12.12` 2 วัน)* | • CSV ทะเบียนพาณิชย์เข้ารหัส `TIS-620 (cp874)` และวันที่เป็น `วว/ดด/ปปปป` พ.ศ. $\rightarrow$ ถอดรหัส `cp874` แบบ strict และแปลงเป็น `date` ค.ศ.<br/>• `เลขสาขา` ว่าง 20/22 แห่ง และมีชื่อร้านซ้ำคนละทะเบียน (`ครัวริมมูล`, `ทองดี โมบาย`) $\rightarrow$ Normalize `branch_no=""` และใช้ Unique `(registration_no, branch_no)`<br/>• มีร้าน `เลิกกิจการ` 2 แห่ง (`ข้าวหอม มินิมาร์ท`, `ครัวทองดี`) $\rightarrow$ แยกแฟล็ก `is_active` ไม่ปนเป็นคู่แข่งปัจจุบัน<br/>• `holidays.csv` มีวันซ้ำ 2 วัน (`13–14 เม.ย. 2025` วันละ 2 แถว) และปน `shopping_event` (`11.11`, `12.12`) $\rightarrow$ แยก `is_official_holiday` ป้องกันยอดเบิ้ลตอน Join |
 | **`hospital`** | `sim-hospital` (`/fhir/Organization`, `/fhir/Patient`, `/fhir/Encounter` FHIR R4 Bundle + Header `Bearer <X_API_Key>`) | `HospitalOrganization`, `HospitalPatient`, `HospitalEncounter`, `HospitalSyncMeta` | **3 โรงพยาบาล จ.อุบลฯ (`977` เตียง), `1,089` HN (`1,057` คนไม่ซ้ำ; รับบริการปี 2025 จริง `760` คน), `2,103` Encounter ปี 2025** | • รหัส ICD-10 ปนทั้งมีจุดและไม่มีจุด (`J06.9` vs `J069` รวม 20 รูปแบบ) $\rightarrow$ Normalize ตัดจุดเหลือ `12` โรคจริง (`J069` ขึ้นอันดับ 1 ที่ 747 ครั้ง)<br/>• คนเดียวมี 2 HN ข้ามโรงพยาบาล 32 คน $\rightarrow$ นับคนไม่ซ้ำด้วย `person_key` (`1,057` คน)<br/>• `registered_date` ก่อนวันเกิด 88 HN $\rightarrow$ บันทึก issue ไม่ใช้คำนวณอายุ<br/>• `village_code` ต่างจังหวัด 140 HN (`33` ศรีสะเกษ 139, `37` อำนาจเจริญ 1) + หมู่บ้าน `34010702` บ้านบ่อทอง 19 HN $\rightarrow$ คัดแยกชัดเจนและแสดงผลเฉพาะสถิติรวมไม่เปิดเผย PII |
+| **`fire`** | `sim-fire` (`/ws/stations.xml`, `/ws/incidents.xml?month=2568-MM` Legacy XML + Header `X-API-Key`) | `FireStation`, `FireIncident`, `FireSyncMeta` | **2 สถานีดับเพลิง (`FS3401`, `FS3402` รถรวม `10` คัน), `125` รายงาน XML ปี พ.ศ. 2568 $\rightarrow$ ยุบรวมเหลือ `122` เหตุการณ์จริง** *(เสียหายจริง 3.79 ล้านบาท, บ้านเรือน 6 เหตุ = 69.5%)* | • พารามิเตอร์เดือนและวันเวลาเป็นปี พ.ศ. (`2568-01..12`, `วว/ดด/ปปปป ชช:นน`) $\rightarrow$ แปลงเป็น ค.ศ. `+07:00` พร้อมบล็อก `<!DOCTYPE`/`<!ENTITY`<br/>• เหตุ `#5360` สลับช่อง `latitude`/`longitude` (`104.618724, 15.198297`) $\rightarrow$ สลับกลับอัตโนมัติพร้อมติดแฟล็ก `coords_swapped`<br/>• เหตุเดียวกันถูกแจ้งซ้ำต่างช่องทาง 3 คู่ (ห่าง 31–53 ม. / 4–8 นาที) $\rightarrow$ จัดคลัสเตอร์ป้องกันยอดเสียชีวิต/บาดเจ็บ/ความเสียหายเบิ้ล<br/>• แท็ก `<response_minutes>` ว่าง 7 แถว (กู้คืนจากคลัสเตอร์ได้ 3 แถว เหลือเหตุหลักขาดจริง 4 เหตุ) $\rightarrow$ เก็บเป็น `None` ไม่แปลงเป็น 0 |
 
 ---
 
