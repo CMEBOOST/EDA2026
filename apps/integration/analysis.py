@@ -28,6 +28,7 @@ from .schemas import (
     BusinessClassification,
     CandidateBaseline,
     CandidateBusinessEvidence,
+    IntegrationMapMarker,
     IntegrationSnapshot,
     MetricEvidence,
     ServiceName,
@@ -1528,3 +1529,188 @@ def build_location_context(
             + _hospital_context(listing, snapshot.hospital_organizations),
         )
     return context_by_listing
+
+
+def build_map_markers(
+    snapshot: IntegrationSnapshot,
+) -> list[IntegrationMapMarker]:
+    markers = []
+
+    def add_marker(
+        service: ServiceName,
+        feature_id: str,
+        label: str,
+        latitude: float,
+        longitude: float,
+        popup_details: list[tuple[str, str]],
+    ) -> None:
+        markers.append(
+            IntegrationMapMarker(
+                service=service,
+                feature_id=feature_id,
+                label=label,
+                latitude=latitude,
+                longitude=longitude,
+                popup_details=popup_details,
+            )
+        )
+
+    for listing in snapshot.listings:
+        add_marker(
+            "realestate",
+            f"listing-{listing.listing_id}",
+            listing.title,
+            listing.latitude,
+            listing.longitude,
+            [
+                ("รหัสทำเล", listing.listing_id),
+                ("ที่อยู่", listing.address),
+                ("ค่าเช่าต่อเดือน", f"{listing.rent_baht:,.0f} บาท"),
+            ],
+        )
+
+    for company in snapshot.companies:
+        add_marker(
+            "labor",
+            f"company-{company.company_id}",
+            company.company_name_th,
+            company.location.lat,
+            company.location.lon,
+            [
+                ("ประเภทธุรกิจ", company.industry_th),
+                ("จังหวัด", company.province_name_th),
+            ],
+        )
+
+    for village in snapshot.villages:
+        add_marker(
+            "villages",
+            f"village-{village.village_code}",
+            village.name,
+            village.latitude,
+            village.longitude,
+            [
+                ("ตำบล / อำเภอ", f"{village.subdistrict} / {village.district}"),
+                ("ประชากร", f"{village.population:,} คน"),
+                ("ปีข้อมูล", str(village.data_year)),
+            ],
+        )
+
+    for establishment in snapshot.registry_establishments:
+        add_marker(
+            "registry",
+            f"establishment-{establishment.source_seq}",
+            establishment.store_name,
+            establishment.latitude,
+            establishment.longitude,
+            [
+                ("ประเภทธุรกิจ", establishment.business_type_th),
+                ("สถานะทะเบียน", establishment.status),
+                ("ที่อยู่", establishment.address_th),
+            ],
+        )
+
+    for sensor in snapshot.traffic_sensors:
+        add_marker(
+            "traffic",
+            f"sensor-{sensor.sensor_id}",
+            sensor.road_name_th,
+            sensor.latitude,
+            sensor.longitude,
+            [
+                ("รหัสจุดตรวจ", sensor.sensor_id),
+                ("ทิศทาง", sensor.direction_th),
+            ],
+        )
+
+    for tower in snapshot.telco_towers:
+        add_marker(
+            "telco",
+            f"tower-{tower.tower_id}",
+            tower.tower_id,
+            tower.latitude,
+            tower.longitude,
+            [
+                ("ผู้ให้บริการ", tower.operator),
+                ("เทคโนโลยี", tower.technology),
+            ],
+        )
+
+    for station in snapshot.weather_stations:
+        add_marker(
+            "weather",
+            f"weather-station-{station.station_id}",
+            station.station_name,
+            station.latitude,
+            station.longitude,
+            [
+                ("อำเภอ", station.district_th),
+                (
+                    "เซนเซอร์ PM2.5",
+                    "มี" if station.has_pm25_sensor else "ไม่มี",
+                ),
+            ],
+        )
+
+    for station in snapshot.fire_stations:
+        add_marker(
+            "fire",
+            f"fire-station-{station.station_id}",
+            station.station_name,
+            station.latitude,
+            station.longitude,
+            [
+                ("รหัสสถานี", station.station_id),
+                ("รถดับเพลิง", f"{station.fire_engines} คัน"),
+            ],
+        )
+
+    incidents_by_cluster = {}
+    for incident in sorted(
+        snapshot.fire_incidents,
+        key=lambda item: (
+            item.cluster_primary_id,
+            item.incident_id != item.cluster_primary_id,
+            item.incident_id,
+        ),
+    ):
+        incidents_by_cluster.setdefault(incident.cluster_primary_id, incident)
+    for cluster_id, incident in incidents_by_cluster.items():
+        reported_date = _local_timestamp(
+            incident.reported_at,
+            f"Fire incident {incident.incident_id}",
+        ).date()
+        add_marker(
+            "fire",
+            f"fire-incident-{cluster_id}",
+            "เหตุเพลิงไหม้",
+            incident.latitude,
+            incident.longitude,
+            [
+                ("ประเภทเหตุ", incident.incident_type),
+                ("วันที่", reported_date.isoformat()),
+            ],
+        )
+
+    for hospital in snapshot.hospital_organizations:
+        add_marker(
+            "hospital",
+            f"hospital-{hospital.hospital_code}",
+            hospital.name,
+            hospital.latitude,
+            hospital.longitude,
+            [
+                ("ประเภทสถานพยาบาล", hospital.hospital_type),
+                (
+                    "จำนวนเตียง",
+                    f"{hospital.beds:,} เตียง"
+                    if hospital.beds is not None
+                    else "ไม่ระบุ",
+                ),
+            ],
+        )
+
+    return sorted(
+        markers,
+        key=lambda marker: (marker.service, marker.feature_id),
+    )

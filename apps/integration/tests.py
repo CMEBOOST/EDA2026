@@ -1346,6 +1346,345 @@ class LocationContextTests(SimpleTestCase):
         )
 
 
+class LocationMapFeatureTests(SimpleTestCase):
+    def _snapshot(self, **data):
+        from apps.integration.schemas import IntegrationSnapshot
+
+        return IntegrationSnapshot(**data)
+
+    def _build(self, snapshot):
+        from apps.integration import analysis
+
+        builder = getattr(analysis, "build_map_markers", None)
+        self.assertTrue(callable(builder), "build_map_markers must be implemented")
+        return builder(snapshot)
+
+    def _listing(self):
+        from core.schemas import RealEstateListingRecord
+
+        return RealEstateListingRecord(
+            listing_id="listing-1",
+            title="Test listing",
+            rent_baht=25000,
+            area_sqm=100,
+            address="Test address",
+            latitude=15.0,
+            longitude=104.0,
+        )
+
+    def _company(self, *, include_worker=False):
+        from core.schemas import Company, Location, Worker, WorkerHome
+
+        workers = []
+        if include_worker:
+            workers.append(
+                Worker(
+                    worker_id=1,
+                    person_key="private-worker-key",
+                    sex="unknown",
+                    birth_year=1990,
+                    education="secondary",
+                    shift_start="08:00",
+                    monthly_salary=50000,
+                    commute_mode="car",
+                    home=WorkerHome(
+                        lat=16.0,
+                        lon=105.0,
+                        province="อุบลราชธานี",
+                    ),
+                    sample_weight=1,
+                )
+            )
+        return Company(
+            company_id=1,
+            company_name_th="Test company",
+            industry_th="Retail",
+            tsic_section="G",
+            province_name_th="อุบลราชธานี",
+            location=Location(lat=15.1, lon=104.9),
+            employees=1,
+            work_days="Monday-Friday",
+            shifts=["day"],
+            founded_date="2020-01-01",
+            workers=workers,
+        )
+
+    def _village(self):
+        from core.schemas import VillageRecord
+
+        return VillageRecord(
+            village_code="34010401",
+            name="Test village",
+            moo=1,
+            subdistrict="Test subdistrict",
+            district="Test district",
+            latitude=15.2,
+            longitude=104.8,
+            households=10,
+            population=30,
+            avg_income_per_person=120000,
+            low_income_households=0,
+            reported_date="2025-01-01",
+            data_year=2568,
+        )
+
+    def _establishment(self, *, owner_name=None):
+        from core.schemas import RegistryEstablishmentRecord
+
+        return RegistryEstablishmentRecord(
+            source_seq=1,
+            registration_no="1234567890123",
+            branch_no="00082",
+            entity_type="นิติบุคคล",
+            owner_name=owner_name,
+            store_name="Test market",
+            tsic_code="47111",
+            business_type_th="Retail",
+            address_th="Test address",
+            province="อุบลราชธานี",
+            latitude=15.3,
+            longitude=104.7,
+            registered_date=date(2020, 1, 1),
+            status="ยังดำเนินกิจการ",
+        )
+
+    def _traffic_sensor(self):
+        from core.schemas import TrafficSensorRecord
+
+        return TrafficSensorRecord(
+            sensor_id="sensor-1",
+            road_name_th="Test road",
+            road_class="urban",
+            direction_th="north",
+            province_name_th="อุบลราชธานี",
+            lanes=2,
+            sensor_type="loop",
+            installed_date=date(2020, 1, 1),
+            latitude=15.4,
+            longitude=104.6,
+        )
+
+    def _telco_tower(self):
+        from core.schemas import TelcoTowerRecord
+
+        return TelcoTowerRecord(
+            tower_id="CT340100",
+            operator="Test operator",
+            technology="5G",
+            latitude=15.5,
+            longitude=104.5,
+            installed_date=date(2020, 1, 1),
+        )
+
+    def _weather_station(self):
+        from core.schemas import WeatherStationRecord
+
+        return WeatherStationRecord(
+            station_id="weather-1",
+            station_name="Test weather station",
+            province_name_th="อุบลราชธานี",
+            district_th="Test district",
+            latitude=15.6,
+            longitude=104.4,
+            opened_date=date(2020, 1, 1),
+            has_pm25_sensor=True,
+        )
+
+    def _fire_station(self):
+        from core.schemas import FireStationRecord
+
+        return FireStationRecord(
+            station_id="FS3401",
+            station_name="Test fire station",
+            province_name_th="อุบลราชธานี",
+            latitude=15.7,
+            longitude=104.3,
+            fire_engines=1,
+        )
+
+    def _fire_incident(self, incident_id, cluster_primary_id):
+        from core.schemas import FireIncidentRecord
+
+        return FireIncidentRecord(
+            incident_id=incident_id,
+            reported_at=datetime(2025, 1, 1, tzinfo=timezone.utc),
+            report_channel="phone",
+            latitude=15.8,
+            longitude=104.2,
+            province_name_th="อุบลราชธานี",
+            incident_type="building",
+            cause="unknown",
+            station_id="FS3401",
+            response_minutes=5,
+            duration_minutes=10,
+            injuries=0,
+            deaths=0,
+            damage_baht=0,
+            cluster_primary_id=cluster_primary_id,
+        )
+
+    def _hospital(self):
+        from core.schemas import HospitalOrganizationRecord
+
+        return HospitalOrganizationRecord(
+            hospital_code="34001",
+            name="Test hospital",
+            hospital_type="hospital",
+            province="อุบลราชธานี",
+            latitude=15.9,
+            longitude=104.1,
+            beds=10,
+        )
+
+    def test_build_map_markers_includes_supported_service_locations(self):
+        from collections import Counter
+
+        snapshot = self._snapshot(
+            listings=[self._listing()],
+            companies=[self._company(include_worker=True)],
+            villages=[self._village()],
+            registry_establishments=[self._establishment()],
+            traffic_sensors=[self._traffic_sensor()],
+            telco_towers=[self._telco_tower()],
+            weather_stations=[self._weather_station()],
+            fire_stations=[self._fire_station()],
+            hospital_organizations=[self._hospital()],
+        )
+
+        markers = self._build(snapshot)
+
+        self.assertEqual(
+            Counter(marker.service for marker in markers),
+            Counter(
+                {
+                    "realestate": 1,
+                    "labor": 1,
+                    "villages": 1,
+                    "registry": 1,
+                    "traffic": 1,
+                    "telco": 1,
+                    "weather": 1,
+                    "fire": 1,
+                    "hospital": 1,
+                }
+            ),
+        )
+        company_marker = next(
+            marker for marker in markers if marker.service == "labor"
+        )
+        self.assertEqual(
+            (company_marker.latitude, company_marker.longitude),
+            (15.1, 104.9),
+        )
+
+    def test_build_map_markers_uses_infrastructure_locations_not_readings(self):
+        from collections import Counter
+        from datetime import timedelta
+
+        from core.schemas import (
+            TelcoFootfallRecord,
+            TrafficReadingRecord,
+            WeatherDailyRecord,
+        )
+
+        timestamp = datetime(2025, 1, 1, tzinfo=timezone.utc)
+        snapshot = self._snapshot(
+            traffic_sensors=[self._traffic_sensor()],
+            traffic_readings=[
+                TrafficReadingRecord(
+                    sensor_id="sensor-1",
+                    period_start=timestamp + timedelta(hours=index),
+                    period_end=timestamp + timedelta(hours=index + 1),
+                )
+                for index in range(2)
+            ],
+            telco_towers=[self._telco_tower()],
+            telco_readings=[
+                TelcoFootfallRecord(
+                    tower_id="CT340100",
+                    hour_start=timestamp + timedelta(hours=index),
+                    active_users=20,
+                )
+                for index in range(2)
+            ],
+            weather_stations=[self._weather_station()],
+            weather_daily=[
+                WeatherDailyRecord(
+                    station_id="weather-1",
+                    obs_date=date(2025, 1, 1) + timedelta(days=index),
+                    temp_max_c=20,
+                )
+                for index in range(2)
+            ],
+        )
+
+        markers = self._build(snapshot)
+
+        self.assertEqual(
+            Counter(marker.service for marker in markers),
+            Counter({"traffic": 1, "telco": 1, "weather": 1}),
+        )
+
+    def test_build_map_markers_deduplicates_fire_incidents(self):
+        snapshot = self._snapshot(
+            fire_incidents=[
+                self._fire_incident(100, 100),
+                self._fire_incident(101, 100),
+                self._fire_incident(102, 102),
+            ]
+        )
+
+        markers = self._build(snapshot)
+
+        self.assertEqual(len(markers), 2)
+        self.assertEqual(
+            {marker.feature_id for marker in markers},
+            {"fire-incident-100", "fire-incident-102"},
+        )
+
+    def test_build_map_markers_omits_pos_and_personal_details(self):
+        from core.schemas import PosCustomerRecord, PosStoreRecord
+
+        snapshot = self._snapshot(
+            pos_stores=[
+                PosStoreRecord(
+                    store_code="S3401",
+                    store_name="Test POS",
+                    store_type="hypermarket",
+                    province_code="34",
+                    size_sqm=1000,
+                    open_date="2020-01-01",
+                    registry_branch_no="00082",
+                )
+            ],
+            pos_customers=[
+                PosCustomerRecord(
+                    customer_id="private-customer-id",
+                    gender="unknown",
+                    birth_year=1990,
+                    province_code="34",
+                    signup_date="2025-01-01",
+                    member_tier="regular",
+                    monthly_income=30000,
+                    village_code="34010401",
+                )
+            ],
+            companies=[self._company(include_worker=True)],
+            registry_establishments=[
+                self._establishment(owner_name="Private owner name")
+            ],
+            hospital_organizations=[self._hospital()],
+        )
+
+        markers = self._build(snapshot)
+        serialized = repr([marker.model_dump() for marker in markers])
+
+        self.assertFalse(any(marker.service == "pos" for marker in markers))
+        self.assertNotIn("private-customer-id", serialized)
+        self.assertNotIn("private-worker-key", serialized)
+        self.assertNotIn("Private owner name", serialized)
+
+
 class IntegrationViewTests(SimpleTestCase):
     def _listing(self, index):
         from core.schemas import RealEstateListingRecord

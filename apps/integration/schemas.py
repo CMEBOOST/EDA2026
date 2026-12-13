@@ -83,6 +83,15 @@ class IntegrationSnapshot(BaseModel):
     source_status: list[SourceStatus] = Field(default_factory=list)
 
 
+class IntegrationMapMarker(BaseModel):
+    service: ServiceName
+    feature_id: str = Field(min_length=1)
+    label: str = Field(min_length=1)
+    latitude: float = Field(ge=5.0, le=21.0)
+    longitude: float = Field(ge=97.0, le=106.0)
+    popup_details: list[tuple[str, str]] = Field(default_factory=list)
+
+
 class MetricEvidence(BaseModel):
     key: str
     label: str
