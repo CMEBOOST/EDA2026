@@ -126,7 +126,7 @@ git diff --check
 
 In the browser, verify the drawer and full-width layout at 390 px, confirm seven circles at 2,000 m each, toggle radius and Service layers independently, and confirm markers outside the rings remain visible.
 
-- [ ] **Step 6: Commit the UX and radius layer**
+- [x] **Step 6: Commit the UX and radius layer**
 
 ```powershell
 git add templates/integration/integration.html apps/integration/tests.py apps/integration/views.py README.md
