@@ -122,7 +122,28 @@ class SnapshotLoaderTests(TestCase):
             reported_date="01/01/2568",
             data_year=2568,
         )
-        cls._sync(VillageSyncMeta.objects.create(province="อุบลราชธานี"))
+        cls._sync(
+            VillageSyncMeta.objects.create(
+                province="อุบลราชธานี",
+                total_raw_villages=2,
+                kept_villages=1,
+                year_2568_count=0,
+                fallback_2567_villages=[
+                    {
+                        "village_code": "34010401",
+                        "name": "Test village",
+                        "reason": "Incomplete 2568 source row.",
+                    }
+                ],
+                dropped_villages=[
+                    {
+                        "village_code": "34010402",
+                        "name": "Dropped village",
+                        "reason": "Incomplete in both source years.",
+                    }
+                ],
+            )
+        )
 
         PosStore.objects.create(
             store_code="store-1",
@@ -351,6 +372,14 @@ class SnapshotLoaderTests(TestCase):
         self.assertEqual(len(snapshot.companies), 1)
         self.assertEqual(len(snapshot.companies[0].workers), 1)
         self.assertEqual(len(snapshot.villages), 1)
+        self.assertEqual(
+            snapshot.village_data_quality.fallback_2567_villages[0].village_code,
+            "34010401",
+        )
+        self.assertEqual(
+            snapshot.village_data_quality.dropped_villages[0].village_code,
+            "34010402",
+        )
         self.assertEqual(len(snapshot.pos_stores), 1)
         self.assertEqual(len(snapshot.pos_products), 1)
         self.assertEqual(len(snapshot.pos_customers), 1)
@@ -430,3 +459,248 @@ class SnapshotLoaderTests(TestCase):
         for getter in getters:
             getter.assert_not_called()
         http_get.assert_not_called()
+
+
+class AssignmentBaselineTests(SimpleTestCase):
+    def _listing(self, listing_id="listing-1", latitude=15.0, longitude=104.0):
+        from core.schemas import RealEstateListingRecord
+
+        return RealEstateListingRecord(
+            listing_id=listing_id,
+            title="Test listing",
+            rent_baht=25000,
+            area_sqm=100,
+            address="Test address",
+            latitude=latitude,
+            longitude=longitude,
+        )
+
+    def _worker(
+        self,
+        worker_id=1,
+        monthly_salary=35000,
+        sample_weight=1.0,
+        home_lat=15.0,
+        home_lon=104.0,
+    ):
+        from core.schemas import Worker, WorkerHome
+
+        return Worker(
+            worker_id=worker_id,
+            person_key=f"synthetic-{worker_id}",
+            sex="ไม่ระบุ",
+            birth_year=1990,
+            education="ปริญญาตรี",
+            shift_start="09:00",
+            monthly_salary=monthly_salary,
+            commute_mode="รถยนต์",
+            home=WorkerHome(
+                lat=home_lat,
+                lon=home_lon,
+                province="อุบลราชธานี",
+            ),
+            sample_weight=sample_weight,
+        )
+
+    def _company(self, company_id=1, latitude=15.0, longitude=104.0, workers=None):
+        from core.schemas import Company, Location
+
+        return Company(
+            company_id=company_id,
+            company_name_th=f"Test employer {company_id}",
+            industry_th="Retail",
+            tsic_section="G",
+            province_name_th="อุบลราชธานี",
+            location=Location(lat=latitude, lon=longitude),
+            employees=len(workers or []),
+            work_days="จันทร์-ศุกร์",
+            shifts=[],
+            founded_date="2020",
+            workers=workers or [],
+        )
+
+    def _village(
+        self,
+        village_code,
+        income,
+        population=10,
+        data_year=2568,
+        latitude=15.0,
+        longitude=104.0,
+    ):
+        from core.schemas import VillageRecord
+
+        return VillageRecord(
+            village_code=village_code,
+            name=f"Test village {village_code}",
+            moo=1,
+            subdistrict="Test subdistrict",
+            district="Test district",
+            latitude=latitude,
+            longitude=longitude,
+            households=5,
+            population=population,
+            avg_income_per_person=income,
+            low_income_households=0,
+            reported_date="01/01/2568",
+            data_year=data_year,
+        )
+
+    def _snapshot(self, listings, companies=None, villages=None, quality=None):
+        from apps.integration.schemas import IntegrationSnapshot
+
+        return IntegrationSnapshot(
+            listings=listings,
+            companies=companies or [],
+            villages=villages or [],
+            village_data_quality=quality,
+        )
+
+    def _baseline(self, snapshot):
+        from apps.integration.analysis import build_assignment_baseline
+
+        return build_assignment_baseline(snapshot)
+
+    def test_haversine_returns_distance_in_kilometers(self):
+        from apps.integration.analysis import haversine_km
+
+        self.assertAlmostEqual(haversine_km(0, 0, 0, 1), 111.195, places=2)
+
+    def test_includes_a_company_at_the_exact_two_kilometer_boundary(self):
+        listing = self._listing()
+        company = self._company(
+            workers=[self._worker(sample_weight=2.5)]
+        )
+        snapshot = self._snapshot([listing], [company])
+
+        with patch("apps.integration.analysis.haversine_km", return_value=2.0):
+            baseline = self._baseline(snapshot)
+
+        self.assertEqual(baseline[0].target_workers_estimate, 2.5)
+
+    def test_salary_threshold_is_inclusive_and_uses_sample_weight(self):
+        company = self._company(
+            workers=[
+                self._worker(
+                    worker_id=1,
+                    monthly_salary=35000,
+                    sample_weight=2.5,
+                    home_lat=15.1,
+                    home_lon=104.1,
+                ),
+                self._worker(
+                    worker_id=2,
+                    monthly_salary=34999,
+                    sample_weight=100,
+                ),
+            ]
+        )
+
+        baseline = self._baseline(self._snapshot([self._listing()], [company]))
+
+        self.assertEqual(baseline[0].target_worker_sample_count, 1)
+        self.assertEqual(baseline[0].target_workers_estimate, 2.5)
+
+    def test_workplace_distance_is_used_instead_of_worker_home(self):
+        company = self._company(
+            latitude=15.1,
+            workers=[self._worker(home_lat=15.0, home_lon=104.0)],
+        )
+
+        baseline = self._baseline(self._snapshot([self._listing()], [company]))
+
+        self.assertEqual(baseline[0].target_workers_estimate, 0)
+        self.assertEqual(baseline[0].companies, [])
+
+    def test_duplicate_companies_and_villages_contribute_only_once(self):
+        company = self._company(
+            workers=[self._worker(sample_weight=1.5)]
+        )
+        village = self._village("34010401", income=100000, population=50)
+
+        baseline = self._baseline(
+            self._snapshot(
+                [self._listing()],
+                [company, company.model_copy(deep=True)],
+                [village, village.model_copy(deep=True)],
+            )
+        )
+
+        self.assertEqual(baseline[0].target_workers_estimate, 1.5)
+        self.assertEqual(baseline[0].target_village_population, 50)
+        self.assertEqual(len(baseline[0].companies), 1)
+        self.assertEqual(len(baseline[0].villages), 1)
+
+    def test_village_income_threshold_and_fallback_quality_are_preserved(self):
+        from core.schemas import VillageDataQuality, VillageIssue
+
+        quality = VillageDataQuality(
+            total_raw_villages=3,
+            kept_villages=2,
+            year_2568_count=1,
+            fallback_2567_villages=[
+                VillageIssue(
+                    village_code="fallback-1",
+                    name="Fallback village",
+                    reason="2568 income fields were incomplete.",
+                )
+            ],
+            dropped_villages=[
+                VillageIssue(
+                    village_code="dropped-1",
+                    name="Dropped village",
+                    reason="Both source years were incomplete.",
+                )
+            ],
+        )
+        baseline = self._baseline(
+            self._snapshot(
+                [self._listing()],
+                villages=[
+                    self._village("fallback-1", income=100000, population=25, data_year=2567),
+                    self._village("below-threshold", income=99999, population=80),
+                ],
+                quality=quality,
+            )
+        )
+
+        self.assertEqual(baseline[0].target_village_population, 25)
+        self.assertEqual(baseline[0].villages[0].data_year, 2567)
+        self.assertTrue(any("fallback-1" in warning for warning in baseline[0].warnings))
+        self.assertTrue(any("dropped-1" in warning for warning in baseline[0].warnings))
+        self.assertFalse(any("below-threshold" in warning for warning in baseline[0].warnings))
+
+    def test_incomplete_village_from_both_years_is_excluded_and_reported(self):
+        from core.schemas import VillageDataQuality, VillageIssue
+
+        quality = VillageDataQuality(
+            total_raw_villages=1,
+            kept_villages=0,
+            year_2568_count=0,
+            dropped_villages=[
+                VillageIssue(
+                    village_code="incomplete",
+                    name="Incomplete village",
+                    reason="Income fields are missing in both years.",
+                )
+            ],
+        )
+        baseline = self._baseline(
+            self._snapshot([self._listing()], quality=quality)
+        )
+
+        self.assertEqual(baseline[0].target_village_population, 0)
+        self.assertTrue(any("incomplete" in warning for warning in baseline[0].warnings))
+
+    def test_results_sort_by_population_then_listing_id(self):
+        baseline = self._baseline(
+            self._snapshot(
+                [self._listing("B"), self._listing("A")],
+                villages=[self._village("34010401", income=100000, population=50)],
+            )
+        )
+
+        self.assertEqual(
+            [item.listing.listing_id for item in baseline],
+            ["A", "B"],
+        )

@@ -19,6 +19,7 @@ from core.schemas import (
     TelcoTowerRecord,
     TrafficReadingRecord,
     TrafficSensorRecord,
+    VillageDataQuality,
     VillageRecord,
     WeatherDailyRecord,
     WeatherStationRecord,
@@ -53,6 +54,7 @@ class IntegrationSnapshot(BaseModel):
     listings: list[RealEstateListingRecord] = Field(default_factory=list)
     companies: list[Company] = Field(default_factory=list)
     villages: list[VillageRecord] = Field(default_factory=list)
+    village_data_quality: VillageDataQuality | None = None
     pos_stores: list[PosStoreRecord] = Field(default_factory=list)
     pos_products: list[PosProductRecord] = Field(default_factory=list)
     pos_customers: list[PosCustomerRecord] = Field(default_factory=list)

@@ -40,6 +40,8 @@ from core.schemas import (
     TelcoTowerRecord,
     TrafficReadingRecord,
     TrafficSensorRecord,
+    VillageDataQuality,
+    VillageIssue,
     VillageRecord,
     WeatherDailyRecord,
     WeatherStationRecord,
@@ -47,6 +49,25 @@ from core.schemas import (
     WorkerHome,
 )
 from .schemas import IntegrationSnapshot, ServiceName, SourceStatus
+
+
+def _village_data_quality() -> VillageDataQuality | None:
+    metadata = VillageSyncMeta.objects.order_by("-synced_at").first()
+    if metadata is None:
+        return None
+    return VillageDataQuality(
+        total_raw_villages=metadata.total_raw_villages,
+        kept_villages=metadata.kept_villages,
+        year_2568_count=metadata.year_2568_count,
+        fallback_2567_villages=[
+            VillageIssue.model_validate(item)
+            for item in metadata.fallback_2567_villages
+        ],
+        dropped_villages=[
+            VillageIssue.model_validate(item)
+            for item in metadata.dropped_villages
+        ],
+    )
 
 
 def _latest_sync(model: type[models.Model]) -> datetime | None:
@@ -454,6 +475,7 @@ def load_snapshot() -> IntegrationSnapshot:
         listings=listings,
         companies=companies,
         villages=villages,
+        village_data_quality=_village_data_quality(),
         pos_stores=pos_stores,
         pos_products=pos_products,
         pos_customers=pos_customers,
