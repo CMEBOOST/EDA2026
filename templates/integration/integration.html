@@ -3,6 +3,27 @@
 {% block title %}วิเคราะห์ทำเลร้านสินค้าและอาหารพรีเมียม{% endblock %}
 
 {% block content %}
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+<style>
+    #integration-map {
+        height: 32rem;
+        z-index: 0;
+    }
+
+    #integration-map .leaflet-pane {
+        z-index: 1 !important;
+    }
+
+    #integration-map .leaflet-top,
+    #integration-map .leaflet-bottom {
+        z-index: 2 !important;
+    }
+
+    #integration-map .leaflet-container {
+        font-family: inherit;
+    }
+</style>
+
 <div class="mx-auto max-w-7xl space-y-8">
     <header class="space-y-2">
         <p class="text-sm font-semibold uppercase tracking-wide text-blue-700">Service Integration</p>
@@ -24,6 +45,28 @@
             และประชากรหมู่บ้านรายได้เฉลี่ยต่อคนตั้งแต่ 100,000 บาทต่อปีในรัศมีเดียวกัน
             ตัวเลขนี้ไม่ใช่จำนวนลูกค้าคาดการณ์
         </p>
+    </section>
+
+    <section class="space-y-4" aria-labelledby="map-heading">
+        <div>
+            <h2 id="map-heading" class="text-2xl font-bold">แผนที่ตำแหน่งข้อมูลจากแต่ละบริการ</h2>
+            <p class="text-sm text-gray-600">
+                ใช้ตัวเลือกชั้นข้อมูลบนแผนที่เพื่อเปิดหรือซ่อนตำแหน่งของแต่ละบริการ
+                และเลือกหมุดเพื่อดูรายละเอียด
+            </p>
+        </div>
+        <div class="rounded-lg border bg-white p-3">
+            <div id="integration-map" class="w-full rounded-md" role="region" aria-label="แผนที่ตำแหน่งข้อมูลจากแต่ละบริการ"></div>
+            {% if not map_markers %}
+            <p class="mt-3 rounded bg-gray-50 p-3 text-sm text-gray-600">
+                ไม่มีตำแหน่งที่มีพิกัดสำหรับแสดงบนแผนที่
+            </p>
+            {% endif %}
+        </div>
+        <p class="text-xs text-gray-600">
+            POS ไม่มีพิกัดที่ยืนยันได้ จึงไม่แสดงหมุด; จุดจราจร เสาโทรศัพท์ และสถานีอากาศแสดงตำแหน่งอุปกรณ์ ไม่ใช่ตำแหน่งลูกค้าหรือผู้เดินทาง
+        </p>
+        {{ map_markers|json_script:"integration-map-data" }}
     </section>
 
     <section class="space-y-4" aria-labelledby="sources-heading">
@@ -281,4 +324,100 @@
         {% endfor %}
     </section>
 </div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script>
+    document.addEventListener("DOMContentLoaded", function () {
+        const mapElement = document.getElementById("integration-map");
+        const dataElement = document.getElementById("integration-map-data");
+        if (!mapElement || !dataElement) return;
+
+        const markers = JSON.parse(dataElement.textContent);
+        const map = L.map(mapElement, { scrollWheelZoom: false });
+        const tileUrl =
+            "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}";
+        L.tileLayer(tileUrl, {
+            maxZoom: 19,
+            attribution:
+                "Tiles &copy; Esri &mdash; Source: Esri, HERE, Garmin, FAO, NOAA",
+        }).addTo(map);
+
+        const serviceLayers = {
+            realestate: { label: "ทำเลห้องเช่า", color: "#2563eb" },
+            labor: { label: "สถานประกอบการ", color: "#16a34a" },
+            villages: { label: "หมู่บ้าน", color: "#ca8a04" },
+            registry: { label: "กิจการทะเบียน", color: "#9333ea" },
+            traffic: { label: "จุดตรวจจราจร", color: "#ea580c" },
+            telco: { label: "เสาโทรศัพท์", color: "#0891b2" },
+            weather: { label: "สถานีอากาศ", color: "#475569" },
+            fire: { label: "สถานี / เหตุเพลิงไหม้", color: "#dc2626" },
+            hospital: { label: "สถานพยาบาล", color: "#e11d48" },
+        };
+        const overlays = {};
+        const markersForBounds = [];
+
+        markers.forEach(function (item) {
+            const service = serviceLayers[item.service];
+            if (!service) {
+                throw new Error(`Unknown Integration map service: ${item.service}`);
+            }
+
+            if (!overlays[item.service]) {
+                overlays[item.service] = L.layerGroup().addTo(map);
+            }
+
+            const marker = L.circleMarker(
+                [item.latitude, item.longitude],
+                {
+                    radius: 8,
+                    color: service.color,
+                    fillColor: service.color,
+                    fillOpacity: 0.85,
+                    weight: 2,
+                }
+            );
+            const popup = document.createElement("div");
+            const title = document.createElement("strong");
+            title.textContent = item.label;
+            popup.append(title);
+
+            item.popup_details.forEach(function (detail) {
+                const row = document.createElement("div");
+                const label = document.createElement("span");
+                label.className = "font-semibold";
+                label.textContent = `${detail[0]}: `;
+                const value = document.createElement("span");
+                value.textContent = detail[1];
+                row.append(label, value);
+                popup.append(row);
+            });
+
+            marker.bindPopup(popup);
+            overlays[item.service].addLayer(marker);
+            markersForBounds.push(marker);
+        });
+
+        if (Object.keys(overlays).length > 0) {
+            const namedOverlays = {};
+            Object.keys(overlays).forEach(function (serviceKey) {
+                namedOverlays[serviceLayers[serviceKey].label] = overlays[serviceKey];
+            });
+            L.control.layers(null, namedOverlays).addTo(map);
+        }
+
+        if (markersForBounds.length === 1) {
+            map.setView(markersForBounds[0].getLatLng(), 13);
+        } else if (markersForBounds.length > 1) {
+            map.fitBounds(L.featureGroup(markersForBounds).getBounds().pad(0.12), {
+                maxZoom: 14,
+            });
+        } else {
+            map.setView([15.22, 104.78], 10);
+        }
+
+        setTimeout(function () {
+            map.invalidateSize();
+        }, 200);
+    });
+</script>
 {% endblock %}

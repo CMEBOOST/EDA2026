@@ -1606,7 +1606,6 @@ def build_map_markers(
             [
                 ("ประเภทธุรกิจ", establishment.business_type_th),
                 ("สถานะทะเบียน", establishment.status),
-                ("ที่อยู่", establishment.address_th),
             ],
         )
 

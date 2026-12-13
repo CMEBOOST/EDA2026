@@ -1,10 +1,16 @@
 from django.shortcuts import render
 
+from .analysis import build_map_markers
 from .services import build_integration_report, load_snapshot
 
 
 def integration(request):
-    report = build_integration_report(load_snapshot())
+    snapshot = load_snapshot()
+    report = build_integration_report(snapshot)
+    map_markers = [
+        marker.model_dump(mode="json")
+        for marker in build_map_markers(snapshot)
+    ]
     evidence_by_listing = {
         evidence.listing_id: evidence
         for evidence in report.business_evidence
@@ -41,5 +47,6 @@ def integration(request):
         {
             "report": report,
             "candidate_rows": candidate_rows,
+            "map_markers": map_markers,
         },
     )

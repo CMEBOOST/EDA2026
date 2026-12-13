@@ -1440,7 +1440,7 @@ class LocationMapFeatureTests(SimpleTestCase):
             store_name="Test market",
             tsic_code="47111",
             business_type_th="Retail",
-            address_th="Test address",
+            address_th="Private owner address",
             province="อุบลราชธานี",
             latitude=15.3,
             longitude=104.7,
@@ -1683,6 +1683,7 @@ class LocationMapFeatureTests(SimpleTestCase):
         self.assertNotIn("private-customer-id", serialized)
         self.assertNotIn("private-worker-key", serialized)
         self.assertNotIn("Private owner name", serialized)
+        self.assertNotIn("Private owner address", serialized)
 
 
 class IntegrationViewTests(SimpleTestCase):
@@ -1703,9 +1704,8 @@ class IntegrationViewTests(SimpleTestCase):
     def _snapshot(self, listings=None, source_status=None, **source_data):
         from apps.integration.schemas import IntegrationSnapshot, SourceStatus
 
-        listings = listings or [
-            self._listing(index) for index in range(1, 8)
-        ]
+        if listings is None:
+            listings = [self._listing(index) for index in range(1, 8)]
         if source_status is None:
             synced_at = datetime(2025, 1, 1, tzinfo=timezone.utc)
             source_status = [
@@ -1763,6 +1763,70 @@ class IntegrationViewTests(SimpleTestCase):
         self.assertContains(response, "ความเสี่ยงและบริบทบริการ")
         self.assertContains(response, 'href="/integration/"')
         self.assertEqual(reverse("realestate"), "/")
+
+    def test_view_renders_map_markers_and_service_layer_control(self):
+        from core.schemas import PosStoreRecord
+
+        snapshot = self._snapshot(
+            pos_stores=[
+                PosStoreRecord(
+                    store_code="S3401",
+                    store_name="Test POS",
+                    store_type="hypermarket",
+                    province_code="34",
+                    size_sqm=1000,
+                    open_date="2020-01-01",
+                    registry_branch_no="00082",
+                )
+            ]
+        )
+
+        with patch(
+            "apps.integration.views.load_snapshot",
+            return_value=snapshot,
+        ):
+            response = self.client.get("/integration/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'id="integration-map"')
+        self.assertContains(response, 'id="integration-map-data"')
+        self.assertContains(response, "L.control.layers")
+        markers = response.context.get("map_markers", [])
+        self.assertEqual(len(markers), 7)
+        self.assertTrue(all(marker["service"] == "realestate" for marker in markers))
+        self.assertNotContains(response, "Test POS")
+
+    def test_view_renders_empty_map_state_without_locations(self):
+        snapshot = self._snapshot(listings=[])
+
+        with patch(
+            "apps.integration.views.load_snapshot",
+            return_value=snapshot,
+        ):
+            response = self.client.get("/integration/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'id="integration-map"')
+        self.assertEqual(response.context.get("map_markers"), [])
+        self.assertContains(response, "ไม่มีตำแหน่งที่มีพิกัดสำหรับแสดงบนแผนที่")
+
+    def test_view_serializes_popup_values_with_json_script(self):
+        malicious_title = '<img src=x onerror="alert(1)">'
+        snapshot = self._snapshot(
+            listings=[
+                self._listing(1).model_copy(update={"title": malicious_title})
+            ]
+        )
+
+        with patch(
+            "apps.integration.views.load_snapshot",
+            return_value=snapshot,
+        ):
+            response = self.client.get("/integration/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, malicious_title)
+        self.assertContains(response, r"\u003Cimg")
 
     def test_unavailable_source_and_quality_warnings_are_visible(self):
         from apps.integration.schemas import SourceStatus
