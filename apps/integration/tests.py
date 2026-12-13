@@ -2021,3 +2021,888 @@ class IntegrationViewTests(SimpleTestCase):
         self.assertEqual(traffic_coverage.period_end, date(2025, 12, 31))
         self.assertEqual(telco_coverage.period_start, date(2025, 1, 1))
         self.assertEqual(telco_coverage.period_end, date(2025, 12, 31))
+
+    def test_view_renders_verified_head_to_head_analysis_for_re283305_and_re868352(
+        self,
+    ):
+        from core.schemas import RealEstateListingRecord
+
+        listings = [
+            RealEstateListingRecord(
+                listing_id="RE868352",
+                title="ให้เช่าพื้นที่ร้านค้า 1 ชั้น ต.แสนสุข อ.วารินชำราบ",
+                rent_baht=21800,
+                area_sqm=101,
+                floors=1,
+                width_m=10.9,
+                parking_slots=0,
+                available_from="24/1/2569",
+                address="ต.แสนสุข อ.วารินชำราบ จ.อุบลราชธานี",
+                latitude=15.20126,
+                longitude=104.870812,
+            ),
+            RealEstateListingRecord(
+                listing_id="RE283305",
+                title="ให้เช่าอาคารพาณิชย์ 4 ชั้น ต.แสนสุข อ.วารินชำราบ",
+                rent_baht=18300,
+                area_sqm=87,
+                floors=4,
+                width_m=5.4,
+                parking_slots=2,
+                available_from="21/3/2569",
+                address="ต.แสนสุข อ.วารินชำราบ จ.อุบลราชธานี",
+                latitude=15.193104,
+                longitude=104.867352,
+            ),
+        ]
+        snapshot = self._snapshot(listings=listings)
+
+        with patch(
+            "apps.integration.views.load_snapshot",
+            return_value=snapshot,
+        ):
+            response = self.client.get("/integration/")
+
+        self.assertEqual(response.status_code, 200)
+        head_to_head = response.context["head_to_head"]
+        self.assertIsNotNone(head_to_head)
+        self.assertTrue(head_to_head.is_verified_pair)
+        self.assertFalse(hasattr(response.context["report"], "business_score"))
+        self.assertContains(response, "ค่ายสรรพสิทธิประสงค์")
+        self.assertContains(response, "RE283305")
+        self.assertContains(response, "RE868352")
+        self.assertContains(response, "ไม่มีการคำนวณคะแนนรวม")
+
+    def test_synthetic_listings_do_not_render_military_camp_ground_truth(self):
+        snapshot = self._snapshot()
+
+        with patch(
+            "apps.integration.views.load_snapshot",
+            return_value=snapshot,
+        ):
+            response = self.client.get("/integration/")
+
+        self.assertEqual(response.status_code, 200)
+        head_to_head = response.context["head_to_head"]
+        self.assertIsNotNone(head_to_head)
+        self.assertFalse(head_to_head.is_verified_pair)
+        self.assertNotContains(response, "ค่ายสรรพสิทธิประสงค์")
+
+    def test_view_renders_stage_gate_tier_table_for_all_listings(self):
+        snapshot = self._snapshot()
+
+        with patch(
+            "apps.integration.views.load_snapshot",
+            return_value=snapshot,
+        ):
+            response = self.client.get("/integration/")
+
+        self.assertEqual(response.status_code, 200)
+        stage_gate_rows = response.context["stage_gate_rows"]
+        self.assertEqual(len(stage_gate_rows), 7)
+        self.assertContains(response, "การจัดลำดับและจัดกลุ่มทำเลหลายมิติ")
+        self.assertContains(response, "คน / ค่าเช่า 1,000 บ.")
+        self.assertContains(response, "Tier A")
+
+    def test_view_renders_eda_chart_canvases_for_head_to_head_dimensions(self):
+        from core.schemas import RealEstateListingRecord
+
+        listings = [
+            RealEstateListingRecord(
+                listing_id="RE868352",
+                title="Camp listing",
+                rent_baht=21800,
+                area_sqm=101,
+                floors=1,
+                parking_slots=0,
+                address="ต.แสนสุข",
+                latitude=15.20126,
+                longitude=104.870812,
+            ),
+            RealEstateListingRecord(
+                listing_id="RE283305",
+                title="Open listing",
+                rent_baht=18300,
+                area_sqm=87,
+                floors=4,
+                parking_slots=2,
+                address="ต.แสนสุข",
+                latitude=15.193104,
+                longitude=104.867352,
+            ),
+        ]
+        snapshot = self._snapshot(listings=listings)
+
+        with patch(
+            "apps.integration.views.load_snapshot",
+            return_value=snapshot,
+        ):
+            response = self.client.get("/integration/")
+
+        self.assertEqual(response.status_code, 200)
+        charts_json = response.context["head_to_head_charts"]
+        self.assertTrue(len(charts_json) >= 2)
+        self.assertContains(response, 'id="integration-dimension-charts"')
+        self.assertContains(response, 'id="chart-spatial_ground_truth"')
+        self.assertContains(response, 'id="chart-premises_cost"')
+
+
+class HeadToHeadComparisonTests(SimpleTestCase):
+    def _build(self, snapshot):
+        from apps.integration.comparison import build_head_to_head_comparison
+        from apps.integration.services import build_integration_report
+
+        report = build_integration_report(snapshot)
+        return build_head_to_head_comparison(snapshot, report)
+
+    def test_returns_none_when_fewer_than_two_listings(self):
+        from apps.integration.schemas import IntegrationSnapshot
+        from core.schemas import RealEstateListingRecord
+
+        self.assertIsNone(self._build(IntegrationSnapshot()))
+
+        one_listing = IntegrationSnapshot(
+            listings=[
+                RealEstateListingRecord(
+                    listing_id="RE283305",
+                    title="Single listing",
+                    rent_baht=18300,
+                    area_sqm=87,
+                    address="ต.แสนสุข อ.วารินชำราบ",
+                    latitude=15.193104,
+                    longitude=104.867352,
+                )
+            ]
+        )
+        self.assertIsNone(self._build(one_listing))
+
+    def test_verified_pair_selects_re283305_vs_re868352_and_includes_camp_ground_truth(
+        self,
+    ):
+        from apps.integration.schemas import IntegrationSnapshot
+        from core.schemas import RealEstateListingRecord
+
+        snapshot = IntegrationSnapshot(
+            listings=[
+                RealEstateListingRecord(
+                    listing_id="RE868352",
+                    title="ให้เช่าพื้นที่ร้านค้า 1 ชั้น ต.แสนสุข อ.วารินชำราบ",
+                    rent_baht=21800,
+                    area_sqm=101,
+                    floors=1,
+                    width_m=10.9,
+                    parking_slots=0,
+                    available_from="24/1/2569",
+                    address="ต.แสนสุข อ.วารินชำราบ จ.อุบลราชธานี",
+                    latitude=15.20126,
+                    longitude=104.870812,
+                ),
+                RealEstateListingRecord(
+                    listing_id="RE283305",
+                    title="ให้เช่าอาคารพาณิชย์ 4 ชั้น ต.แสนสุข อ.วารินชำราบ",
+                    rent_baht=18300,
+                    area_sqm=87,
+                    floors=4,
+                    width_m=5.4,
+                    parking_slots=2,
+                    available_from="21/3/2569",
+                    address="ต.แสนสุข อ.วารินชำราบ จ.อุบลราชธานี",
+                    latitude=15.193104,
+                    longitude=104.867352,
+                ),
+            ]
+        )
+
+        result = self._build(snapshot)
+        self.assertIsNotNone(result)
+        self.assertTrue(result.is_verified_pair)
+        self.assertEqual(result.left.listing.listing_id, "RE283305")
+        self.assertEqual(result.right.listing.listing_id, "RE868352")
+        self.assertIn("ค่ายสรรพสิทธิประสงค์", result.ground_truth_alert)
+        self.assertEqual(len(result.dimensions), 7)
+        self.assertEqual(result.dimensions[0].key, "spatial_ground_truth")
+        self.assertTrue(len(result.key_reasons) >= 2)
+        self.assertTrue(len(result.tradeoffs) >= 1)
+
+    def test_coordinate_mismatch_disables_verified_camp_claim(self):
+        from apps.integration.schemas import IntegrationSnapshot
+        from core.schemas import RealEstateListingRecord
+
+        snapshot = IntegrationSnapshot(
+            listings=[
+                RealEstateListingRecord(
+                    listing_id="RE868352",
+                    title="Shifted listing",
+                    rent_baht=21800,
+                    area_sqm=101,
+                    address="Other zone",
+                    latitude=15.10000,
+                    longitude=104.80000,
+                ),
+                RealEstateListingRecord(
+                    listing_id="RE283305",
+                    title="Candidate listing",
+                    rent_baht=18300,
+                    area_sqm=87,
+                    address="Open zone",
+                    latitude=15.193104,
+                    longitude=104.867352,
+                ),
+            ]
+        )
+
+        result = self._build(snapshot)
+        self.assertIsNotNone(result)
+        self.assertFalse(result.is_verified_pair)
+        self.assertIsNone(result.ground_truth_alert)
+        self.assertEqual(len(result.dimensions), 6)
+
+    def test_synthetic_listings_and_missing_optional_fields_render_neutral_six_dimensions(
+        self,
+    ):
+        from apps.integration.schemas import IntegrationSnapshot
+        from core.schemas import RealEstateListingRecord
+
+        snapshot = IntegrationSnapshot(
+            listings=[
+                RealEstateListingRecord(
+                    listing_id="listing-1",
+                    title="Synthetic 1",
+                    rent_baht=15000,
+                    area_sqm=80,
+                    floors=None,
+                    width_m=None,
+                    available_from=None,
+                    address="Synthetic Rd 1",
+                    latitude=15.19,
+                    longitude=104.86,
+                ),
+                RealEstateListingRecord(
+                    listing_id="listing-2",
+                    title="Synthetic 2",
+                    rent_baht=18000,
+                    area_sqm=90,
+                    floors=None,
+                    width_m=None,
+                    available_from=None,
+                    address="Synthetic Rd 2",
+                    latitude=15.18,
+                    longitude=104.85,
+                ),
+            ]
+        )
+
+        result = self._build(snapshot)
+        self.assertIsNotNone(result)
+        self.assertFalse(result.is_verified_pair)
+        self.assertIsNone(result.ground_truth_alert)
+        self.assertEqual(len(result.dimensions), 6)
+        premises_dim = next(
+            dim for dim in result.dimensions if dim.key == "premises_cost"
+        )
+        floors_row = next(
+            row for row in premises_dim.rows if "จำนวนชั้น" in row.label
+        )
+        self.assertEqual(floors_row.left_value, "ไม่มีข้อมูล")
+        self.assertEqual(floors_row.right_value, "ไม่มีข้อมูล")
+
+    def test_review_edge_cases_no_hardcoded_weather_or_unverified_reasons(self):
+        from apps.integration.schemas import IntegrationSnapshot
+        from core.schemas import (
+            Company,
+            FireIncidentRecord,
+            FireStationRecord,
+            Location,
+            RealEstateListingRecord,
+            TelcoTowerRecord,
+            WeatherStationRecord,
+            Worker,
+            WorkerHome,
+        )
+
+        # 1. Coordinate mismatch on RE283305 must also disable is_verified_pair
+        shifted_rec_snapshot = IntegrationSnapshot(
+            listings=[
+                RealEstateListingRecord(
+                    listing_id="RE868352",
+                    title="Camp listing",
+                    rent_baht=21800,
+                    area_sqm=101,
+                    address="Camp zone",
+                    latitude=15.20126,
+                    longitude=104.870812,
+                ),
+                RealEstateListingRecord(
+                    listing_id="RE283305",
+                    title="Shifted RE283305",
+                    rent_baht=18300,
+                    area_sqm=87,
+                    address="Far away",
+                    latitude=15.10000,
+                    longitude=104.80000,
+                ),
+            ]
+        )
+        self.assertFalse(self._build(shifted_rec_snapshot).is_verified_pair)
+
+        # 2. Same weather station with NO daily readings must NOT claim ~32.6°C,
+        #    0 workers must NOT claim "มากกว่า (0 vs 0 คน)",
+        #    0 telco towers vs 1 telco tower must give advantage to the side with coverage,
+        #    and all 4 dynamic trade-offs appear when right has higher weighted baseline & fewer fires.
+        snapshot = IntegrationSnapshot(
+            listings=[
+                RealEstateListingRecord(
+                    listing_id="RE868352",
+                    title="Camp listing",
+                    rent_baht=21800,
+                    area_sqm=101,
+                    floors=1,
+                    width_m=10.9,
+                    parking_slots=0,
+                    available_from="24/1/2569",
+                    address="ต.แสนสุข",
+                    latitude=15.20126,
+                    longitude=104.870812,
+                ),
+                RealEstateListingRecord(
+                    listing_id="RE283305",
+                    title="Open listing",
+                    rent_baht=18300,
+                    area_sqm=87,
+                    floors=4,
+                    width_m=5.4,
+                    parking_slots=2,
+                    available_from="21/3/2569",
+                    address="ต.แสนสุข",
+                    latitude=15.193104,
+                    longitude=104.867352,
+                ),
+            ],
+            companies=[
+                Company(
+                    company_id=99,
+                    company_name_th="Camp-adjacent Employer",
+                    industry_th="ราชการ",
+                    tsic_section="O",
+                    province_name_th="อุบลราชธานี",
+                    location=Location(lat=15.2150, lon=104.8708),
+                    employees=50,
+                    work_days="จันทร์-ศุกร์",
+                    shifts=["08:30"],
+                    founded_date="2010",
+                    workers=[
+                        Worker(
+                            worker_id=991,
+                            person_key="p-991",
+                            sex="ชาย",
+                            birth_year=1985,
+                            education="ปริญญาตรี",
+                            shift_start="08:30",
+                            monthly_salary=40000,
+                            commute_mode="รถยนต์",
+                            home=WorkerHome(
+                                lat=15.20, lon=104.87, province="อุบลราชธานี"
+                            ),
+                            sample_weight=50.0,
+                        )
+                    ],
+                )
+            ],
+            weather_stations=[
+                WeatherStationRecord(
+                    station_id="ST999",
+                    station_name="Test Station",
+                    province_name_th="อุบลราชธานี",
+                    district_th="วารินชำราบ",
+                    latitude=15.197,
+                    longitude=104.869,
+                    elevation_m=120,
+                    opened_date=date(2020, 1, 1),
+                    has_pm25_sensor=True,
+                )
+            ],
+            telco_towers=[
+                TelcoTowerRecord(
+                    tower_id="CT3401",
+                    province_code="34",
+                    operator="Op",
+                    technology="5G",
+                    latitude=15.1800,
+                    longitude=104.8673,
+                    installed_date=date(2021, 1, 1),
+                )
+            ],
+            fire_stations=[
+                FireStationRecord(
+                    station_id="FS3401",
+                    province_code="34",
+                    station_name="วาริน",
+                    province_name_th="อุบลราชธานี",
+                    latitude=15.19,
+                    longitude=104.86,
+                    fire_engines=2,
+                )
+            ],
+            fire_incidents=[
+                FireIncidentRecord(
+                    incident_id=101,
+                    reported_at=datetime(2025, 2, 1, tzinfo=timezone.utc),
+                    report_channel="199",
+                    latitude=15.1800,
+                    longitude=104.8673,
+                    coords_swapped=False,
+                    province_name_th="อุบลราชธานี",
+                    incident_type="หญ้าไหม้",
+                    cause="ไม่ทราบ",
+                    station_id="FS3401",
+                    response_minutes=10,
+                    duration_minutes=20,
+                    injuries=0,
+                    deaths=0,
+                    damage_baht=0,
+                    cluster_primary_id=101,
+                    is_duplicate_report=False,
+                )
+            ],
+        )
+
+        result = self._build(snapshot)
+        self.assertTrue(result.is_verified_pair)
+        weather_dim = next(
+            d for d in result.dimensions if d.key == "weather_operations"
+        )
+        self.assertNotIn("32.6", weather_dim.summary)
+
+        joined_reasons = " ".join(result.key_reasons)
+        self.assertNotIn("มากกว่า (0 vs", joined_reasons)
+
+        access_dim = next(
+            d for d in result.dimensions if d.key == "access_mobility"
+        )
+        self.assertEqual(access_dim.advantage, "left")
+        telco_row = next(
+            r for r in access_dim.rows if "เสาโทรศัพท์" in r.label
+        )
+        self.assertIn("0 เสา", telco_row.right_value)
+        self.assertEqual(telco_row.advantage, "left")
+
+        self.assertEqual(len(result.tradeoffs), 4)
+
+
+class StageGateRankingTests(SimpleTestCase):
+    def _rank(self, snapshot):
+        from apps.integration.comparison import build_stage_gate_ranking
+        from apps.integration.services import build_integration_report
+
+        report = build_integration_report(snapshot)
+        return build_stage_gate_ranking(snapshot, report)
+
+    def test_empty_snapshot_returns_empty_list(self):
+        from apps.integration.schemas import IntegrationSnapshot
+
+        self.assertEqual(self._rank(IntegrationSnapshot()), [])
+
+    def test_stage_gate_tiers_and_efficiency_ordering_without_composite_score(
+        self,
+    ):
+        from apps.integration.schemas import IntegrationSnapshot
+        from core.schemas import (
+            Company,
+            Location,
+            RealEstateListingRecord,
+            TrafficSensorRecord,
+            Worker,
+            WorkerHome,
+        )
+
+        listings = [
+            # Camp restricted zone (highest raw baseline, 0 parking) -> disqualified (#5)
+            RealEstateListingRecord(
+                listing_id="RE868352",
+                title="Camp listing",
+                rent_baht=21800,
+                area_sqm=101,
+                parking_slots=0,
+                address="ต.แสนสุข",
+                latitude=15.20126,
+                longitude=104.870812,
+            ),
+            # Tier A #1: open zone, >=60 sqm, >=1 parking, higher people/1k rent
+            RealEstateListingRecord(
+                listing_id="RE283305",
+                title="Flagship shophouse",
+                rent_baht=18300,
+                area_sqm=87,
+                floors=4,
+                parking_slots=2,
+                address="ต.แสนสุข",
+                latitude=15.193104,
+                longitude=104.867352,
+            ),
+            # Tier A #2: open zone, >=60 sqm, 15 parking, lower people/1k rent
+            RealEstateListingRecord(
+                listing_id="RE776921",
+                title="Value parking shophouse",
+                rent_baht=13200,
+                area_sqm=94,
+                floors=2,
+                parking_slots=15,
+                address="ต.แสนสุข",
+                latitude=15.1820,
+                longitude=104.8550,
+            ),
+            # Tier B #3: open zone, >=60 sqm, 0 parking, but near traffic sensor
+            RealEstateListingRecord(
+                listing_id="RE890189",
+                title="No parking main road",
+                rent_baht=15700,
+                area_sqm=101,
+                parking_slots=0,
+                address="ต.แสนสุข",
+                latitude=15.1900,
+                longitude=104.8650,
+            ),
+            # Tier C #4: open zone, <60 sqm, 0 traffic sensors, low people/1k rent
+            RealEstateListingRecord(
+                listing_id="RE880327",
+                title="Small isolated unit",
+                rent_baht=7500,
+                area_sqm=50,
+                parking_slots=4,
+                address="ต.แสนสุข",
+                latitude=15.1500,
+                longitude=104.8100,
+            ),
+        ]
+        companies = [
+            Company(
+                company_id=1,
+                company_name_th="Central Office",
+                industry_th="การเงินและบริการสำนักงาน",
+                tsic_section="K",
+                province_name_th="อุบลราชธานี",
+                location=Location(lat=15.1970, lon=104.8690),
+                employees=100,
+                work_days="จันทร์-ศุกร์",
+                shifts=["08:30"],
+                founded_date="2015",
+                workers=[
+                    Worker(
+                        worker_id=10,
+                        person_key="p-10",
+                        sex="หญิง",
+                        birth_year=1990,
+                        education="ปริญญาตรี",
+                        shift_start="08:30",
+                        monthly_salary=45000,
+                        commute_mode="รถยนต์",
+                        home=WorkerHome(
+                            lat=15.19, lon=104.86, province="อุบลราชธานี"
+                        ),
+                        sample_weight=300.0,
+                    )
+                ],
+            )
+        ]
+        sensors = [
+            TrafficSensorRecord(
+                sensor_id="TS34001",
+                road_name_th="ถนนสถลมาร์ค",
+                road_class="arterial",
+                direction_th="ขาเข้า",
+                province_name_th="อุบลราชธานี",
+                lanes=4,
+                sensor_type="loop",
+                speed_limit_kmh=60,
+                installed_date=date(2021, 1, 1),
+                latitude=15.1920,
+                longitude=104.8660,
+            )
+        ]
+
+        ranked = self._rank(
+            IntegrationSnapshot(
+                listings=listings,
+                companies=companies,
+                traffic_sensors=sensors,
+            )
+        )
+
+        self.assertEqual(
+            [row.listing.listing_id for row in ranked],
+            ["RE283305", "RE776921", "RE890189", "RE880327", "RE868352"],
+        )
+        self.assertEqual(
+            [row.tier for row in ranked],
+            ["tier_a", "tier_a", "tier_b", "tier_c", "disqualified"],
+        )
+        self.assertAlmostEqual(
+            ranked[0].target_people_per_1k_rent,
+            300.0 / 18.3,
+            places=2,
+        )
+        self.assertFalse(hasattr(ranked[0], "business_score"))
+
+
+class DimensionChartsTests(SimpleTestCase):
+    def test_verified_pair_builds_charts_for_all_seven_dimensions(self):
+        from apps.integration.comparison import build_head_to_head_comparison
+        from apps.integration.schemas import IntegrationSnapshot
+        from apps.integration.services import build_integration_report
+        from core.schemas import (
+            Company,
+            FireIncidentRecord,
+            FireStationRecord,
+            HospitalOrganizationRecord,
+            Location,
+            PosStoreRecord,
+            PosTransactionRecord,
+            RealEstateListingRecord,
+            RegistryEstablishmentRecord,
+            TelcoFootfallRecord,
+            TelcoTowerRecord,
+            TrafficReadingRecord,
+            TrafficSensorRecord,
+            WeatherDailyRecord,
+            WeatherStationRecord,
+            Worker,
+            WorkerHome,
+        )
+
+        snapshot = IntegrationSnapshot(
+            listings=[
+                RealEstateListingRecord(
+                    listing_id="RE868352",
+                    title="Camp listing",
+                    rent_baht=21800,
+                    area_sqm=101,
+                    floors=1,
+                    width_m=10.9,
+                    parking_slots=0,
+                    available_from="24/1/2569",
+                    address="ต.แสนสุข",
+                    latitude=15.20126,
+                    longitude=104.870812,
+                ),
+                RealEstateListingRecord(
+                    listing_id="RE283305",
+                    title="Open listing",
+                    rent_baht=18300,
+                    area_sqm=87,
+                    floors=4,
+                    width_m=5.4,
+                    parking_slots=2,
+                    available_from="21/3/2569",
+                    address="ต.แสนสุข",
+                    latitude=15.193104,
+                    longitude=104.867352,
+                ),
+            ],
+            companies=[
+                Company(
+                    company_id=10,
+                    company_name_th="Finance Co",
+                    industry_th="การเงินและบริการสำนักงาน",
+                    tsic_section="K",
+                    province_name_th="อุบลราชธานี",
+                    location=Location(lat=15.1920, lon=104.8670),
+                    employees=30,
+                    work_days="จันทร์-ศุกร์",
+                    shifts=["08:30"],
+                    founded_date="2018",
+                    workers=[
+                        Worker(
+                            worker_id=101,
+                            person_key="pk-101",
+                            sex="ชาย",
+                            birth_year=1990,
+                            education="ปริญญาตรี",
+                            shift_start="08:30",
+                            monthly_salary=42000,
+                            commute_mode="รถยนต์",
+                            home=WorkerHome(
+                                lat=15.19, lon=104.86, province="อุบลราชธานี"
+                            ),
+                            sample_weight=40.0,
+                        )
+                    ],
+                )
+            ],
+            pos_stores=[
+                PosStoreRecord(
+                    store_code="S3401",
+                    store_name="EDA Store",
+                    store_type="supermarket",
+                    province_code="34",
+                    size_sqm=200,
+                    open_date="2022-01-01",
+                    registry_branch_no="00082",
+                )
+            ],
+            pos_transactions=[
+                PosTransactionRecord(
+                    txn_id=1,
+                    txn_time=datetime(2025, 6, 1, 11, 0, tzinfo=timezone.utc),
+                    store_code="S3401",
+                    customer_id=None,
+                    channel="in_store",
+                    payment_method="qr",
+                    basket_size=15,
+                    total_amount=2500.0,
+                )
+            ],
+            registry_establishments=[
+                RegistryEstablishmentRecord(
+                    source_seq=1,
+                    registration_no="1234567890123",
+                    branch_no="00001",
+                    entity_type="บุคคลธรรมดา",
+                    owner_name="นาย ก",
+                    store_name="ข้าวหอม คาเฟ่",
+                    tsic_code="56301",
+                    business_type_th="ร้านกาแฟ",
+                    address_th="ต.แสนสุข",
+                    district_th="วารินชำราบ",
+                    subdistrict_th="แสนสุข",
+                    province="อุบลราชธานี",
+                    latitude=15.1940,
+                    longitude=104.8680,
+                    registered_date=date(2021, 5, 1),
+                    status="ยังดำเนินกิจการ",
+                    dissolved_date=None,
+                )
+            ],
+            traffic_sensors=[
+                TrafficSensorRecord(
+                    sensor_id="TS34879",
+                    road_name_th="ถนนสถลมาร์ค",
+                    road_class="arterial",
+                    direction_th="ขาเข้า",
+                    province_name_th="อุบลราชธานี",
+                    lanes=4,
+                    sensor_type="loop",
+                    speed_limit_kmh=60,
+                    installed_date=date(2020, 1, 1),
+                    latitude=15.1950,
+                    longitude=104.8680,
+                )
+            ],
+            traffic_readings=[
+                TrafficReadingRecord(
+                    sensor_id="TS34879",
+                    period_start=datetime(2025, 6, 1, 10, 0, tzinfo=timezone.utc),
+                    period_end=datetime(2025, 6, 1, 11, 0, tzinfo=timezone.utc),
+                    car_count=200,
+                    motorcycle_count=100,
+                    heavy_vehicle_count=10,
+                    avg_speed_kmh=48.0,
+                )
+            ],
+            telco_towers=[
+                TelcoTowerRecord(
+                    tower_id="CT340067",
+                    province_code="34",
+                    operator="AIS",
+                    technology="5G",
+                    latitude=15.1960,
+                    longitude=104.8690,
+                    installed_date=date(2020, 1, 1),
+                )
+            ],
+            telco_readings=[
+                TelcoFootfallRecord(
+                    tower_id="CT340067",
+                    hour_start=datetime(2025, 6, 1, 11, 0, tzinfo=timezone.utc),
+                    active_users=1800,
+                )
+            ],
+            weather_stations=[
+                WeatherStationRecord(
+                    station_id="ST135",
+                    station_name="วารินชำราบ",
+                    province_name_th="อุบลราชธานี",
+                    district_th="วารินชำราบ",
+                    latitude=15.195,
+                    longitude=104.868,
+                    elevation_m=123,
+                    opened_date=date(2015, 1, 1),
+                    has_pm25_sensor=True,
+                )
+            ],
+            weather_daily=[
+                WeatherDailyRecord(
+                    station_id="ST135",
+                    obs_date=date(2025, 4, 15),
+                    temp_max_c=36.5,
+                    temp_min_c=25.0,
+                    rainfall_mm=0.0,
+                    pm25_ugm3=32.0,
+                )
+            ],
+            fire_stations=[
+                FireStationRecord(
+                    station_id="FS3402",
+                    province_code="34",
+                    station_name="ดับเพลิงวาริน",
+                    province_name_th="อุบลราชธานี",
+                    latitude=15.18,
+                    longitude=104.85,
+                    fire_engines=4,
+                )
+            ],
+            fire_incidents=[
+                FireIncidentRecord(
+                    incident_id=501,
+                    reported_at=datetime(2025, 3, 10, tzinfo=timezone.utc),
+                    report_channel="199",
+                    latitude=15.192,
+                    longitude=104.866,
+                    coords_swapped=False,
+                    province_name_th="อุบลราชธานี",
+                    incident_type="เพลิงไหม้หญ้า",
+                    cause="ไม่ทราบ",
+                    station_id="FS3402",
+                    response_minutes=8,
+                    duration_minutes=20,
+                    injuries=0,
+                    deaths=0,
+                    damage_baht=0,
+                    cluster_primary_id=501,
+                    is_duplicate_report=False,
+                )
+            ],
+            hospital_organizations=[
+                HospitalOrganizationRecord(
+                    hospital_code="34028",
+                    province_code="34",
+                    name="รพ.วารินชำราบ",
+                    hospital_type="โรงพยาบาลทั่วไป",
+                    province="อุบลราชธานี",
+                    latitude=15.17,
+                    longitude=104.84,
+                    beds=400,
+                )
+            ],
+        )
+
+        report = build_integration_report(snapshot)
+        h2h = build_head_to_head_comparison(snapshot, report)
+        self.assertEqual(len(h2h.dimensions), 7)
+        for dim in h2h.dimensions:
+            self.assertIsNotNone(
+                dim.chart,
+                f"Expected EDA chart on dimension {dim.key}",
+            )
+            self.assertTrue(len(dim.chart.labels) >= 2)
+            self.assertTrue(len(dim.chart.datasets) >= 1)
+
+        access_chart = next(
+            d.chart for d in h2h.dimensions if d.key == "access_mobility"
+        )
+        self.assertEqual(access_chart.kind, "combo")
+        self.assertEqual(len(access_chart.labels), 24)
+
+        weather_chart = next(
+            d.chart for d in h2h.dimensions if d.key == "weather_operations"
+        )
+        self.assertEqual(len(weather_chart.labels), 12)

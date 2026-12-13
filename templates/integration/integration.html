@@ -22,6 +22,19 @@
     #integration-map .leaflet-container {
         font-family: inherit;
     }
+
+    .integration-pin-wrapper {
+        background: transparent;
+        border: 0;
+    }
+
+    .integration-pin {
+        transition: transform 140ms ease, box-shadow 140ms ease;
+    }
+
+    .integration-pin:hover {
+        transform: scale(1.14);
+    }
 </style>
 
 <div class="mx-auto max-w-7xl space-y-8">
@@ -89,7 +102,9 @@
                     <label class="flex min-h-10 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 shadow-sm transition hover:border-blue-300 hover:bg-blue-50/40 focus-within:ring-2 focus-within:ring-blue-700">
                         <input type="checkbox" class="map-service-filter h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-700"
                             data-service-filter="{{ item.service }}" checked>
-                        <span class="h-2.5 w-2.5 shrink-0 rounded-full" style="background-color: {{ item.color }}"></span>
+                        <span class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-white shadow-sm"
+                            style="background-color: {{ item.color }}"
+                            data-service-icon="{{ item.service }}" aria-hidden="true"></span>
                         <span class="min-w-0 flex-1 truncate">{{ item.label }}</span>
                         <span class="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-slate-700"
                             data-marker-count="{{ item.service }}">0</span>
@@ -101,7 +116,9 @@
                         <input id="map-radius-toggle" type="checkbox" data-radius-meters="2000"
                             class="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-700"
                             {% if map_rental_marker_count %}checked{% else %}disabled{% endif %}>
-                        <span class="h-2.5 w-2.5 shrink-0 rounded-full border-2 border-blue-600 bg-blue-100"></span>
+                        <span class="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 border-dashed border-blue-600 bg-blue-50 text-blue-700" aria-hidden="true">
+                            <span class="h-1.5 w-1.5 rounded-full bg-blue-600"></span>
+                        </span>
                         <span class="min-w-0 flex-1 truncate">รัศมี 2 กม. ห้องเช่า</span>
                         <span class="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-slate-700">{{ map_rental_marker_count }}</span>
                     </label>
@@ -192,74 +209,125 @@
         {% endif %}
     </section>
 
-    <section class="space-y-4" aria-labelledby="baseline-heading">
-        <div>
-            <h2 id="baseline-heading" class="text-2xl font-bold">1. Baseline ตามโจทย์</h2>
-            <p class="text-sm text-gray-600">จัดลำดับตามจำนวนเป้าหมายรวมเพื่อทบทวนโจทย์ตั้งต้นเท่านั้น</p>
+    <section class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4" aria-labelledby="baseline-heading">
+        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 border-b border-slate-100 pb-4">
+            <div>
+                <h2 id="baseline-heading" class="text-lg font-bold text-slate-900 flex items-center">
+                    <svg class="w-5 h-5 mr-2 text-blue-600 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                            d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625zM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V4.125z" />
+                    </svg>
+                    1. Baseline ตามโจทย์
+                </h2>
+                <p class="mt-0.5 text-xs text-slate-500">
+                    จัดลำดับตามจำนวนเป้าหมายรวมเพื่อทบทวนโจทย์ตั้งต้นเท่านั้น
+                </p>
+            </div>
+            <div class="text-xs bg-slate-100 text-slate-700 px-3 py-1.5 rounded-lg font-medium self-start md:self-auto">
+                เกณฑ์: รัศมี 2 กม. · เงินเดือน ≥ 35,000 บ. · หมู่บ้าน ≥ 100,000 บ./ปี
+            </div>
         </div>
-        <div class="overflow-x-auto rounded-lg border bg-white">
-            <table class="min-w-full divide-y divide-gray-200 text-left text-sm">
-                <thead class="bg-gray-100 text-gray-700">
+
+        <div class="overflow-x-auto rounded-xl border border-slate-200">
+            <table class="min-w-full divide-y divide-slate-200 text-left text-sm">
+                <thead class="bg-slate-50 text-xs font-semibold text-slate-600">
                     <tr>
-                        <th class="px-4 py-3">ลำดับ</th>
+                        <th class="px-4 py-3 w-16">ลำดับ</th>
                         <th class="px-4 py-3">ทำเล</th>
-                        <th class="px-4 py-3">ตัวอย่างแรงงานที่เข้าเกณฑ์</th>
-                        <th class="px-4 py-3">แรงงานประมาณการ (weighted)</th>
-                        <th class="px-4 py-3">ประชากรหมู่บ้านที่เข้าเกณฑ์</th>
-                        <th class="px-4 py-3">รวมตาม baseline</th>
+                        <th class="px-4 py-3 text-right whitespace-nowrap">ตัวอย่างแรงงานที่เข้าเกณฑ์</th>
+                        <th class="px-4 py-3 text-right whitespace-nowrap">แรงงานประมาณการ (weighted)</th>
+                        <th class="px-4 py-3 text-right whitespace-nowrap">ประชากรหมู่บ้านที่เข้าเกณฑ์</th>
+                        <th class="px-4 py-3 text-right whitespace-nowrap">รวมตาม baseline</th>
                     </tr>
                 </thead>
-                <tbody class="divide-y divide-gray-100">
+                <tbody class="divide-y divide-slate-100 bg-white">
                     {% for row in candidate_rows %}
-                    <tr class="align-top">
-                        <td class="px-4 py-3 font-bold">{{ forloop.counter }}</td>
-                        <td class="min-w-56 px-4 py-3">
-                            <div class="font-semibold">{{ row.baseline.listing.title }}</div>
-                            <div class="text-xs text-gray-600">{{ row.baseline.listing.listing_id }}</div>
-                            <div class="mt-1 text-xs text-gray-600">{{ row.baseline.listing.address }}</div>
+                    <tr class="align-top transition hover:bg-slate-50/70">
+                        <td class="px-4 py-3.5">
+                            <span class="inline-flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold tabular-nums {% if forloop.first %}bg-blue-600 text-white shadow-sm{% else %}bg-slate-100 text-slate-700{% endif %}">
+                                {{ forloop.counter }}
+                            </span>
                         </td>
-                        <td class="px-4 py-3">{{ row.baseline.target_worker_sample_count }}</td>
-                        <td class="px-4 py-3">{{ row.baseline.target_workers_estimate|floatformat:2 }}</td>
-                        <td class="px-4 py-3">{{ row.baseline.target_village_population }}</td>
-                        <td class="px-4 py-3 font-semibold">{{ row.baseline.total_target_people|floatformat:2 }}</td>
+                        <td class="min-w-60 px-4 py-3.5">
+                            <div class="font-semibold text-slate-900">{{ row.baseline.listing.title }}</div>
+                            <div class="mt-1 flex flex-wrap items-center gap-2">
+                                <span class="inline-flex items-center rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
+                                    {{ row.baseline.listing.listing_id }}
+                                </span>
+                                <span class="text-xs text-slate-500">{{ row.baseline.listing.address }}</span>
+                            </div>
+                        </td>
+                        <td class="px-4 py-3.5 text-right tabular-nums text-slate-700">
+                            {{ row.baseline.target_worker_sample_count }}
+                        </td>
+                        <td class="px-4 py-3.5 text-right tabular-nums text-slate-700">
+                            {{ row.baseline.target_workers_estimate|floatformat:2 }}
+                        </td>
+                        <td class="px-4 py-3.5 text-right tabular-nums text-slate-700">
+                            {{ row.baseline.target_village_population }}
+                        </td>
+                        <td class="px-4 py-3.5 text-right tabular-nums">
+                            <span class="inline-flex items-center rounded-lg px-2.5 py-1 text-sm font-bold {% if forloop.first %}bg-blue-50 text-blue-700{% else %}bg-slate-100 text-slate-900{% endif %}">
+                                {{ row.baseline.total_target_people|floatformat:2 }}
+                            </span>
+                        </td>
                     </tr>
-                    <tr class="bg-gray-50">
-                        <td colspan="6" class="px-4 py-3">
-                            <details>
-                                <summary class="cursor-pointer font-medium text-blue-800">ดูองค์ประกอบและคำเตือนของ {{ row.baseline.listing.listing_id }}</summary>
+                    <tr class="bg-slate-50/60">
+                        <td colspan="6" class="px-4 py-2.5">
+                            <details class="group">
+                                <summary class="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-50 transition">
+                                    <span>ดูองค์ประกอบและคำเตือนของ {{ row.baseline.listing.listing_id }}</span>
+                                    <span class="text-[11px] font-normal text-slate-500">
+                                        ({{ row.baseline.companies|length }} สถานประกอบการ · {{ row.baseline.villages|length }} หมู่บ้าน)
+                                    </span>
+                                </summary>
                                 <div class="mt-3 grid gap-4 md:grid-cols-2">
-                                    <div>
-                                        <h3 class="font-semibold">สถานประกอบการที่เข้าเกณฑ์</h3>
-                                        <ul class="mt-1 list-disc pl-5 text-sm">
+                                    <div class="rounded-xl border border-slate-200 bg-white p-4">
+                                        <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+                                            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700">สถานประกอบการที่เข้าเกณฑ์</h3>
+                                            <span class="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-slate-700">{{ row.baseline.companies|length }}</span>
+                                        </div>
+                                        <ul class="mt-2.5 space-y-1.5 text-xs text-slate-700">
                                             {% for match in row.baseline.companies %}
-                                            <li>{{ match.entity_id }} — {{ match.distance_km|floatformat:2 }} กม., contribution {{ match.contribution|floatformat:2 }}</li>
+                                            <li class="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5">
+                                                <span class="font-mono font-semibold text-slate-800">{{ match.entity_id }}</span>
+                                                <span class="tabular-nums text-slate-600">{{ match.distance_km|floatformat:2 }} กม. · weight {{ match.contribution|floatformat:2 }}</span>
+                                            </li>
                                             {% empty %}
-                                            <li>ไม่มีรายการที่เข้าเกณฑ์</li>
+                                            <li class="text-slate-500">ไม่มีรายการที่เข้าเกณฑ์</li>
                                             {% endfor %}
                                         </ul>
                                     </div>
-                                    <div>
-                                        <h3 class="font-semibold">หมู่บ้านที่เข้าเกณฑ์</h3>
-                                        <ul class="mt-1 list-disc pl-5 text-sm">
+                                    <div class="rounded-xl border border-slate-200 bg-white p-4">
+                                        <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+                                            <h3 class="text-xs font-bold uppercase tracking-wider text-slate-700">หมู่บ้านที่เข้าเกณฑ์</h3>
+                                            <span class="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-slate-700">{{ row.baseline.villages|length }}</span>
+                                        </div>
+                                        <ul class="mt-2.5 space-y-1.5 text-xs text-slate-700">
                                             {% for match in row.baseline.villages %}
-                                            <li>{{ match.entity_id }} — {{ match.distance_km|floatformat:2 }} กม., {{ match.contribution }} คน (ปี {{ match.data_year|default_if_none:"ไม่ทราบ" }})</li>
+                                            <li class="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-2.5 py-1.5">
+                                                <span class="font-mono font-semibold text-slate-800">{{ match.entity_id }}</span>
+                                                <span class="tabular-nums text-slate-600">{{ match.distance_km|floatformat:2 }} กม. · {{ match.contribution }} คน (ปี {{ match.data_year|default_if_none:"ไม่ทราบ" }})</span>
+                                            </li>
                                             {% empty %}
-                                            <li>ไม่มีรายการที่เข้าเกณฑ์</li>
+                                            <li class="text-slate-500">ไม่มีรายการที่เข้าเกณฑ์</li>
                                             {% endfor %}
                                         </ul>
                                     </div>
                                 </div>
                                 {% if row.baseline.warnings %}
-                                <ul class="mt-3 list-disc pl-5 text-sm text-amber-900">
-                                    {% for warning in row.baseline.warnings %}<li>{{ warning }}</li>{% endfor %}
-                                </ul>
+                                <div class="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                                    <ul class="list-disc space-y-1 pl-5 text-xs text-amber-900">
+                                        {% for warning in row.baseline.warnings %}<li>{{ warning }}</li>{% endfor %}
+                                    </ul>
+                                </div>
                                 {% endif %}
                             </details>
                         </td>
                     </tr>
                     {% empty %}
                     <tr>
-                        <td colspan="6" class="px-4 py-6 text-center text-gray-600">ไม่มีรายการทำเลสำหรับ baseline</td>
+                        <td colspan="6" class="px-4 py-8 text-center text-sm text-slate-500">ไม่มีรายการทำเลสำหรับ baseline</td>
                     </tr>
                     {% endfor %}
                 </tbody>
@@ -267,118 +335,591 @@
         </div>
     </section>
 
-    <section class="space-y-4" aria-labelledby="evidence-heading">
-        <div>
-            <h2 id="evidence-heading" class="text-2xl font-bold">2. หลักฐานเชิงธุรกิจแยกตามทำเล</h2>
-            <p class="text-sm text-gray-600">
-                หลักฐานเป็นข้อมูลสังเกตหรือ proxy ตามที่ระบุ ไม่ใช่การคาดการณ์ยอดขายหรือคะแนนความเหมาะสม
-            </p>
+    <section class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-6" aria-labelledby="evidence-heading">
+        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 border-b border-slate-100 pb-4">
+            <div>
+                <h2 id="evidence-heading" class="text-lg font-bold text-slate-900 flex items-center">
+                    <svg class="w-5 h-5 mr-2 text-blue-600 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                            d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
+                    </svg>
+                    2. หลักฐานเชิงธุรกิจแยกตามทำเลและการวิเคราะห์เปรียบเทียบคู่ชิง
+                </h2>
+                <p class="mt-0.5 text-xs text-slate-500">
+                    หลักฐานเป็นข้อมูลสังเกตหรือ proxy ตามที่ระบุ ไม่มีการคำนวณคะแนนรวมหรือคาดการณ์ยอดขาย
+                </p>
+            </div>
+            {% if head_to_head %}
+            <div class="text-xs bg-blue-50 text-blue-800 border border-blue-200 px-3 py-1.5 rounded-lg font-semibold self-start md:self-auto">
+                เปรียบเทียบเชิงลึก: <span class="font-mono">{{ head_to_head.left.listing.listing_id }}</span> vs <span class="font-mono">{{ head_to_head.right.listing.listing_id }}</span>
+            </div>
+            {% endif %}
         </div>
-        {% for row in candidate_rows %}
-        <article class="rounded-lg border bg-white p-5 shadow-sm">
-            <h3 class="text-xl font-bold">{{ row.baseline.listing.title }}</h3>
-            <p class="text-sm text-gray-600">{{ row.baseline.listing.listing_id }} · {{ row.baseline.listing.address }}</p>
-            <details class="mt-4">
-                <summary class="cursor-pointer font-semibold text-blue-800">ดูหลักฐาน demand / access / competition / premises / risk</summary>
-                <div class="mt-4 space-y-5">
-                    {% for group in row.evidence_groups %}
-                    <section>
-                        <h4 class="mb-2 font-semibold">{{ group.title }}</h4>
-                        <div class="overflow-x-auto">
-                            <table class="min-w-full divide-y divide-gray-200 text-left text-sm">
-                                <thead class="bg-gray-50 text-gray-700">
-                                    <tr>
-                                        <th class="px-3 py-2">ตัวชี้วัด</th>
-                                        <th class="px-3 py-2">ค่า</th>
-                                        <th class="px-3 py-2">แหล่งข้อมูล</th>
-                                        <th class="px-3 py-2">ช่วงข้อมูล</th>
-                                        <th class="px-3 py-2">ลักษณะ / คำเตือน</th>
-                                    </tr>
-                                </thead>
-                                <tbody class="divide-y divide-gray-100">
-                                    {% for metric in group.metrics %}
-                                    <tr class="align-top">
-                                        <td class="px-3 py-2">{{ metric.label }}</td>
-                                        <td class="whitespace-nowrap px-3 py-2 font-medium">
-                                            {% if metric.suppressed %}
-                                            ซ่อนเพื่อคุ้มครองความเป็นส่วนตัว
-                                            {% else %}
-                                            {{ metric.value|default_if_none:"ไม่มีข้อมูล" }} {{ metric.unit|default_if_none:"" }}
-                                            {% endif %}
-                                        </td>
-                                        <td class="px-3 py-2">
-                                            {% for service in metric.source_services %}
-                                            <span class="mr-1 inline-block rounded bg-gray-100 px-2 py-1 text-xs">{{ service }}</span>
-                                            {% empty %}
-                                            ไม่ระบุ
-                                            {% endfor %}
-                                        </td>
-                                        <td class="whitespace-nowrap px-3 py-2">
-                                            {% if metric.period_start or metric.period_end %}
-                                            {% if metric.period_start %}{{ metric.period_start|date:"Y-m-d" }}{% else %}?{% endif %}
-                                            – {% if metric.period_end %}{{ metric.period_end|date:"Y-m-d" }}{% else %}?{% endif %}
-                                            {% else %}
-                                            ไม่ระบุ
-                                            {% endif %}
-                                        </td>
-                                        <td class="min-w-64 px-3 py-2 text-gray-700">
-                                            {% if metric.is_proxy %}<span class="font-medium">Proxy / บริบท</span>{% else %}<span class="font-medium">ข้อมูลสังเกต</span>{% endif %}
-                                            {% if metric.warning %}<p class="mt-1">{{ metric.warning }}</p>{% endif %}
-                                        </td>
-                                    </tr>
-                                    {% empty %}
-                                    <tr><td colspan="5" class="px-3 py-3 text-gray-600">ไม่มีหลักฐานในหมวดนี้</td></tr>
-                                    {% endfor %}
-                                </tbody>
-                            </table>
-                        </div>
-                    </section>
-                    {% endfor %}
 
-                    <section>
-                        <h4 class="mb-2 font-semibold">กิจการทะเบียนใกล้เคียงและเกณฑ์จำแนก</h4>
-                        <div class="overflow-x-auto">
-                            <table class="min-w-full divide-y divide-gray-200 text-left text-sm">
-                                <thead class="bg-gray-50 text-gray-700">
-                                    <tr>
-                                        <th class="px-3 py-2">ชื่อกิจการ</th>
-                                        <th class="px-3 py-2">ประเภทธุรกิจ / TSIC</th>
-                                        <th class="px-3 py-2">หมวด</th>
-                                        <th class="px-3 py-2">สถานะ</th>
-                                        <th class="px-3 py-2">ระยะทาง</th>
-                                        <th class="px-3 py-2">ฐานการจำแนก</th>
-                                    </tr>
-                                </thead>
-                                <tbody class="divide-y divide-gray-100">
-                                    {% for business in row.classifications %}
-                                    <tr class="align-top">
-                                        <td class="px-3 py-2">{{ business.store_name }}</td>
-                                        <td class="px-3 py-2">{{ business.business_type_th }} / {{ business.tsic_code }}</td>
-                                        <td class="px-3 py-2">{{ business.category }}</td>
-                                        <td class="px-3 py-2">{% if business.is_active %}เปิดตามทะเบียน{% else %}ปิดตามทะเบียน{% endif %}</td>
-                                        <td class="px-3 py-2">{{ business.distance_km|floatformat:2 }} กม.</td>
-                                        <td class="px-3 py-2">{{ business.basis }}</td>
-                                    </tr>
-                                    {% empty %}
-                                    <tr><td colspan="6" class="px-3 py-3 text-gray-600">ไม่มีรายการกิจการที่จำแนกได้ในรัศมี</td></tr>
-                                    {% endfor %}
-                                </tbody>
-                            </table>
-                        </div>
-                        <p class="mt-2 text-xs text-gray-600">
-                            ไม่แสดงชื่อเจ้าของกิจการ; การจำแนก TSIC/คำอธิบายเป็น mapping ชั่วคราวและควรตรวจทาน
-                        </p>
-                    </section>
+        {% if head_to_head %}
+        {% if head_to_head.is_verified_pair %}
+        <div class="rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50/80 via-white to-blue-50/50 p-5 space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="space-y-1">
+                    <span class="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3 py-1 text-xs font-bold text-white shadow-sm">
+                        ทำเลที่แนะนำจากหลักฐานรอบด้าน: {{ head_to_head.left.listing.listing_id }}
+                    </span>
+                    <h3 class="text-base sm:text-lg font-bold text-slate-900">
+                        ทำไมจึงเลือก {{ head_to_head.left.listing.listing_id }} ({{ head_to_head.left.listing.title }}) แทนอันดับ 1 ตาม Baseline ({{ head_to_head.right.listing.listing_id }})
+                    </h3>
                 </div>
-            </details>
-        </article>
-        {% empty %}
-        <p class="rounded-lg border bg-white p-6 text-gray-600">ไม่มีรายการทำเลสำหรับหลักฐานเชิงธุรกิจ</p>
-        {% endfor %}
+            </div>
+
+            {% if head_to_head.ground_truth_alert %}
+            <div class="rounded-xl border border-rose-200 bg-rose-50/90 p-4">
+                <div class="flex items-start gap-3">
+                    <span class="mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-rose-600 text-xs font-bold text-white" aria-hidden="true">!</span>
+                    <div class="space-y-1">
+                        <p class="text-xs font-bold uppercase tracking-wider text-rose-800">
+                            Red Flag พื้นที่จริง (Spatial Ground-Truth &amp; Physical Barrier)
+                        </p>
+                        <p class="text-xs sm:text-sm text-rose-950 leading-relaxed">
+                            {{ head_to_head.ground_truth_alert }}
+                        </p>
+                    </div>
+                </div>
+            </div>
+            {% endif %}
+
+            <div class="grid gap-4 lg:grid-cols-2">
+                <div class="rounded-xl border border-emerald-200 bg-white p-4 space-y-2">
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-emerald-800">
+                        เหตุผลหลักที่ {{ head_to_head.left.listing.listing_id }} เหนือกว่าในเชิงธุรกิจจริง
+                    </h4>
+                    <ul class="space-y-2 text-xs text-slate-700 leading-relaxed">
+                        {% for reason in head_to_head.key_reasons %}
+                        <li class="flex items-start gap-2">
+                            <span class="mt-0.5 text-emerald-600 font-bold" aria-hidden="true">✓</span>
+                            <span>{{ reason }}</span>
+                        </li>
+                        {% empty %}
+                        <li class="text-slate-500">ดูรายละเอียดตัวเลขเปรียบเทียบในตารางด้านล่าง</li>
+                        {% endfor %}
+                    </ul>
+                </div>
+                <div class="rounded-xl border border-amber-200 bg-amber-50/60 p-4 space-y-2">
+                    <h4 class="text-xs font-bold uppercase tracking-wider text-amber-900">
+                        ข้อแลกเปลี่ยนที่ต้องบริหารจัดการ (Trade-offs)
+                    </h4>
+                    <ul class="space-y-2 text-xs text-amber-950 leading-relaxed">
+                        {% for item in head_to_head.tradeoffs %}
+                        <li class="flex items-start gap-2">
+                            <span class="mt-0.5 text-amber-700 font-bold" aria-hidden="true">•</span>
+                            <span>{{ item }}</span>
+                        </li>
+                        {% empty %}
+                        <li class="text-amber-900/70">ไม่มีข้อแลกเปลี่ยนเพิ่มเติมจากข้อมูลที่บันทึกไว้</li>
+                        {% endfor %}
+                    </ul>
+                </div>
+            </div>
+        </div>
+        {% endif %}
+
+        <div class="grid gap-4 md:grid-cols-2">
+            <div class="rounded-xl border {% if head_to_head.is_verified_pair %}border-emerald-300 bg-emerald-50/30{% else %}border-slate-200 bg-slate-50/60{% endif %} p-4 space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                    <span class="inline-flex items-center rounded-md bg-slate-900 px-2.5 py-1 font-mono text-xs font-bold text-white">
+                        {{ head_to_head.left.listing.listing_id }}
+                    </span>
+                    {% if head_to_head.is_verified_pair %}
+                    <span class="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">ทำเลแนะนำอันดับ 1</span>
+                    {% else %}
+                    <span class="rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-700">ทำเลเปรียบเทียบ A</span>
+                    {% endif %}
+                </div>
+                <p class="font-bold text-slate-900 text-sm">{{ head_to_head.left.listing.title }}</p>
+                <p class="text-xs text-slate-500">{{ head_to_head.left.listing.address }} ({{ head_to_head.left.listing.latitude|floatformat:5 }}, {{ head_to_head.left.listing.longitude|floatformat:5 }})</p>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-200/80 text-xs">
+                    <div>
+                        <span class="text-slate-500 block">ค่าเช่า</span>
+                        <span class="font-bold text-slate-900 tabular-nums">{{ head_to_head.left.listing.rent_baht|floatformat:"0g" }} บ.</span>
+                    </div>
+                    <div>
+                        <span class="text-slate-500 block">พื้นที่ / ที่จอด</span>
+                        <span class="font-bold text-slate-900 tabular-nums">{{ head_to_head.left.listing.area_sqm|floatformat:0 }} ตร.ม. · {{ head_to_head.left.listing.parking_slots }} คัน</span>
+                    </div>
+                    <div>
+                        <span class="text-slate-500 block">Baseline (คนจริง)</span>
+                        <span class="font-bold text-slate-900 tabular-nums">{{ head_to_head.left.total_target_people|floatformat:1 }} ({{ head_to_head.left.target_worker_sample_count }})</span>
+                    </div>
+                </div>
+            </div>
+
+            <div class="rounded-xl border {% if head_to_head.is_verified_pair %}border-rose-200 bg-rose-50/20{% else %}border-slate-200 bg-slate-50/60{% endif %} p-4 space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                    <span class="inline-flex items-center rounded-md bg-slate-700 px-2.5 py-1 font-mono text-xs font-bold text-white">
+                        {{ head_to_head.right.listing.listing_id }}
+                    </span>
+                    {% if head_to_head.is_verified_pair %}
+                    <span class="rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-bold text-rose-800">Baseline #1 (ไม่ผ่านเกณฑ์พื้นที่จริง)</span>
+                    {% else %}
+                    <span class="rounded-full bg-slate-200 px-2.5 py-0.5 text-xs font-semibold text-slate-700">ทำเลเปรียบเทียบ B</span>
+                    {% endif %}
+                </div>
+                <p class="font-bold text-slate-900 text-sm">{{ head_to_head.right.listing.title }}</p>
+                <p class="text-xs text-slate-500">{{ head_to_head.right.listing.address }} ({{ head_to_head.right.listing.latitude|floatformat:5 }}, {{ head_to_head.right.listing.longitude|floatformat:5 }})</p>
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-2 border-t border-slate-200/80 text-xs">
+                    <div>
+                        <span class="text-slate-500 block">ค่าเช่า</span>
+                        <span class="font-bold text-slate-900 tabular-nums">{{ head_to_head.right.listing.rent_baht|floatformat:"0g" }} บ.</span>
+                    </div>
+                    <div>
+                        <span class="text-slate-500 block">พื้นที่ / ที่จอด</span>
+                        <span class="font-bold text-slate-900 tabular-nums">{{ head_to_head.right.listing.area_sqm|floatformat:0 }} ตร.ม. · {{ head_to_head.right.listing.parking_slots }} คัน</span>
+                    </div>
+                    <div>
+                        <span class="text-slate-500 block">Baseline (คนจริง)</span>
+                        <span class="font-bold text-slate-900 tabular-nums">{{ head_to_head.right.total_target_people|floatformat:1 }} ({{ head_to_head.right.target_worker_sample_count }})</span>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="space-y-4">
+            {% for dim in head_to_head.dimensions %}
+            <div class="rounded-xl border {% if dim.key == 'spatial_ground_truth' %}border-rose-200 bg-rose-50/20{% else %}border-slate-200 bg-slate-50/40{% endif %} p-4 space-y-3">
+                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
+                        <span class="inline-flex h-6 w-6 items-center justify-center rounded-full bg-slate-900 text-xs font-bold text-white tabular-nums">
+                            {{ forloop.counter }}
+                        </span>
+                        <h3 class="text-sm font-bold text-slate-900">{{ dim.title }}</h3>
+                        {% for svc in dim.source_services %}
+                        <span class="rounded bg-slate-200/80 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700">{{ svc }}</span>
+                        {% endfor %}
+                    </div>
+                    <span class="self-start sm:self-auto rounded-full px-2.5 py-0.5 text-xs font-bold {% if dim.advantage == 'left' %}bg-emerald-100 text-emerald-800{% elif dim.advantage == 'right' %}bg-amber-100 text-amber-900{% else %}bg-slate-200 text-slate-700{% endif %}">
+                        {{ dim.verdict_label }}
+                    </span>
+                </div>
+
+                <p class="text-xs text-slate-600 leading-relaxed">{{ dim.summary }}</p>
+
+                <div class="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+                    <table class="min-w-full divide-y divide-slate-200 text-left text-xs">
+                        <thead class="bg-slate-50 font-semibold text-slate-600">
+                            <tr>
+                                <th scope="col" class="px-3.5 py-2.5 w-2/5">ตัวชี้วัด</th>
+                                <th scope="col" class="px-3.5 py-2.5 w-[30%] font-mono text-slate-900">{{ head_to_head.left.listing.listing_id }}</th>
+                                <th scope="col" class="px-3.5 py-2.5 w-[30%] font-mono text-slate-700">{{ head_to_head.right.listing.listing_id }}</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100">
+                            {% for item in dim.rows %}
+                            <tr class="align-top">
+                                <td class="px-3.5 py-2.5 font-medium text-slate-700">
+                                    <div>{{ item.label }}</div>
+                                    {% if item.note %}
+                                    <div class="mt-0.5 text-[11px] font-normal text-slate-500">{{ item.note }}</div>
+                                    {% endif %}
+                                </td>
+                                <td class="px-3.5 py-2.5 tabular-nums {% if item.advantage == 'left' %}bg-emerald-50/70 font-bold text-emerald-900{% else %}text-slate-700{% endif %}">
+                                    {% if item.advantage == 'left' %}<span class="mr-1 text-emerald-600" aria-hidden="true">✓</span><span class="sr-only">(ได้เปรียบ) </span>{% endif %}{{ item.left_value }}
+                                </td>
+                                <td class="px-3.5 py-2.5 tabular-nums {% if item.advantage == 'right' %}bg-amber-50/70 font-bold text-amber-950{% else %}text-slate-700{% endif %}">
+                                    {% if item.advantage == 'right' %}<span class="mr-1 text-amber-700" aria-hidden="true">✓</span><span class="sr-only">(ได้เปรียบ) </span>{% endif %}{{ item.right_value }}
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+
+                {% if dim.chart %}
+                <div class="rounded-lg border border-slate-200 bg-white p-4 space-y-2.5">
+                    <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-1.5">
+                        <div>
+                            <h4 class="text-xs font-bold text-slate-800">{{ dim.chart.title }}</h4>
+                            <p class="text-[11px] text-slate-500">{{ dim.chart.subtitle }}</p>
+                        </div>
+                        <span class="self-start rounded bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 border border-blue-100 shrink-0">
+                            EDA Visualization
+                        </span>
+                    </div>
+                    <div class="relative h-64 sm:h-72 w-full">
+                        <canvas id="{{ dim.chart.chart_id }}" aria-label="{{ dim.chart.title }}" role="img"></canvas>
+                    </div>
+                </div>
+                {% endif %}
+            </div>
+            {% endfor %}
+        </div>
+        {{ head_to_head_charts|json_script:"integration-dimension-charts" }}
+        {% endif %}
+
+        {% if stage_gate_rows %}
+        <div class="space-y-3 pt-2 border-t border-slate-200">
+            <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-2">
+                <div>
+                    <h3 class="text-sm sm:text-base font-bold text-slate-900">
+                        การจัดลำดับและจัดกลุ่มทำเลหลายมิติ (Stage-Gate &amp; Cost Efficiency)
+                    </h3>
+                    <p class="text-xs text-slate-500">
+                        คัดกรองตามด่านกายภาพจริง (พื้นที่เปิดนอกเขตหวงห้าม · ที่จอดรถ ≥ 1 คัน · พื้นที่ ≥ 60 ตร.ม.) แล้วเรียงตามความคุ้มค่าที่มีหน่วยจริง (ลูกค้าเป้าหมายต่อค่าเช่า 1,000 บาท) โดยไม่ใช้คะแนนรวมสมมติ
+                    </p>
+                </div>
+                <div class="flex flex-wrap gap-1.5 text-[11px] font-semibold">
+                    <span class="rounded-full bg-emerald-100 px-2.5 py-0.5 text-emerald-800">Tier A: ผ่านครบทุกด่าน</span>
+                    <span class="rounded-full bg-blue-100 px-2.5 py-0.5 text-blue-800">Tier B: มีศักยภาพแต่ติด 1 ข้อจำกัด</span>
+                    <span class="rounded-full bg-slate-200 px-2.5 py-0.5 text-slate-700">Tier C: ข้อจำกัดหลายด้าน</span>
+                    <span class="rounded-full bg-rose-100 px-2.5 py-0.5 text-rose-800">คัดออก: ติดข้อจำกัดพื้นที่จริง</span>
+                </div>
+            </div>
+
+            <div class="overflow-x-auto rounded-xl border border-slate-200 bg-white">
+                <table class="min-w-full divide-y divide-slate-200 text-left text-xs">
+                    <thead class="bg-slate-50 font-semibold text-slate-600">
+                        <tr>
+                            <th scope="col" class="px-3.5 py-3 whitespace-nowrap">ลำดับแนะนำ</th>
+                            <th scope="col" class="px-3.5 py-3 whitespace-nowrap">กลุ่ม Tier</th>
+                            <th scope="col" class="px-3.5 py-3">ทำเล / ด่านกายภาพ</th>
+                            <th scope="col" class="px-3.5 py-3 text-right whitespace-nowrap">กำลังซื้อ Baseline</th>
+                            <th scope="col" class="px-3.5 py-3 text-right whitespace-nowrap">คน / ค่าเช่า 1,000 บ.</th>
+                            <th scope="col" class="px-3.5 py-3 text-right whitespace-nowrap">ค่าเช่า / ตร.ม.</th>
+                            <th scope="col" class="px-3.5 py-3">บทสรุปการวางตำแหน่ง</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100">
+                        {% for item in stage_gate_rows %}
+                        <tr class="align-top transition hover:bg-slate-50/70 {% if item.tier == 'disqualified' %}bg-rose-50/30{% elif forloop.first %}bg-emerald-50/30{% endif %}">
+                            <td class="px-3.5 py-3 whitespace-nowrap">
+                                <div class="flex items-center gap-1.5">
+                                    <span class="inline-flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold tabular-nums {% if item.tier == 'disqualified' %}bg-rose-100 text-rose-800{% elif forloop.first %}bg-emerald-600 text-white shadow-sm{% else %}bg-slate-100 text-slate-700{% endif %}">
+                                        {{ forloop.counter }}
+                                    </span>
+                                    <span class="text-[11px] text-slate-400 tabular-nums" title="ลำดับเดิมตามสูตร Baseline">
+                                        (เดิม #{{ item.baseline_rank }})
+                                    </span>
+                                </div>
+                            </td>
+                            <td class="px-3.5 py-3 whitespace-nowrap">
+                                <span class="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-bold {% if item.tier == 'tier_a' %}bg-emerald-100 text-emerald-800{% elif item.tier == 'tier_b' %}bg-blue-100 text-blue-800{% elif item.tier == 'tier_c' %}bg-slate-200 text-slate-700{% else %}bg-rose-100 text-rose-800{% endif %}">
+                                    {{ item.tier_label }}
+                                </span>
+                            </td>
+                            <td class="min-w-52 px-3.5 py-3">
+                                <div class="flex flex-wrap items-center gap-1.5">
+                                    <span class="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white">{{ item.listing.listing_id }}</span>
+                                    <span class="font-semibold text-slate-900">{{ item.listing.title }}</span>
+                                </div>
+                                <div class="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-600">
+                                    {% if not item.passes_open_zone %}
+                                    <span class="text-rose-700 font-semibold">✗ {{ item.gate_summary }}</span>
+                                    {% elif item.passes_parking and item.passes_store_size %}
+                                    <span class="text-emerald-700 font-medium">✓ {{ item.gate_summary }}</span>
+                                    {% else %}
+                                    <span class="text-amber-700 font-medium">⚠ {{ item.gate_summary }}</span>
+                                    {% endif %}
+                                </div>
+                            </td>
+                            <td class="px-3.5 py-3 text-right tabular-nums text-slate-700 whitespace-nowrap">
+                                <div class="font-semibold text-slate-900">{{ item.total_target_people|floatformat:1 }} คน</div>
+                                <div class="text-[11px] text-slate-500">ตัวอย่าง {{ item.target_worker_sample_count }} คน</div>
+                            </td>
+                            <td class="px-3.5 py-3 text-right tabular-nums whitespace-nowrap">
+                                <span class="inline-flex items-center rounded-md px-2 py-0.5 font-bold {% if item.tier == 'tier_a' and forloop.first %}bg-emerald-100 text-emerald-900{% else %}bg-slate-100 text-slate-800{% endif %}">
+                                    {{ item.target_people_per_1k_rent|floatformat:1 }}
+                                </span>
+                            </td>
+                            <td class="px-3.5 py-3 text-right tabular-nums text-slate-700 whitespace-nowrap">
+                                <div class="font-semibold text-slate-900">{{ item.rent_per_sqm|floatformat:1 }} บ./ตร.ม.</div>
+                                <div class="text-[11px] text-slate-500">{{ item.listing.rent_baht|floatformat:"0g" }} บ./ด.</div>
+                            </td>
+                            <td class="min-w-60 px-3.5 py-3 text-slate-600 leading-relaxed">
+                                {{ item.positioning_note }}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        {% endif %}
+
+        <div class="space-y-3 pt-2 border-t border-slate-200">
+            <div>
+                <h3 class="text-sm font-bold text-slate-900">คลังหลักฐานเชิงธุรกิจรายทำเล (ครบทุกประกาศ)</h3>
+                <p class="text-xs text-slate-500">เปิดดูตารางตัวชี้วัดฉบับเต็มและรายชื่อกิจการทะเบียนใกล้เคียงในรัศมี 2 กม. ของแต่ละทำเล</p>
+            </div>
+
+            {% for row in candidate_rows %}
+            <article class="rounded-xl border border-slate-200 bg-slate-50/40 p-4 transition hover:border-slate-300">
+                <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <div>
+                        <div class="flex flex-wrap items-center gap-2">
+                            <span class="inline-flex items-center rounded bg-slate-900 px-2 py-0.5 font-mono text-xs font-bold text-white">
+                                {{ row.baseline.listing.listing_id }}
+                            </span>
+                            <h4 class="text-sm font-bold text-slate-900">{{ row.baseline.listing.title }}</h4>
+                            {% if head_to_head and head_to_head.is_verified_pair %}
+                                {% if row.baseline.listing.listing_id == head_to_head.left.listing.listing_id %}
+                                <span class="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">ทำเลแนะนำ</span>
+                                {% elif row.baseline.listing.listing_id == head_to_head.right.listing.listing_id %}
+                                <span class="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-800">พิกัดในเขตทหาร</span>
+                                {% endif %}
+                            {% endif %}
+                        </div>
+                        <p class="mt-1 text-xs text-slate-500">
+                            {{ row.baseline.listing.address }} · ค่าเช่า {{ row.baseline.listing.rent_baht|floatformat:0 }} บ./เดือน · พื้นที่ {{ row.baseline.listing.area_sqm|floatformat:0 }} ตร.ม. · ที่จอดรถ {{ row.baseline.listing.parking_slots }} คัน
+                        </p>
+                    </div>
+                </div>
+                <details class="mt-3">
+                    <summary class="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-white border border-slate-200 px-3 py-1.5 text-xs font-semibold text-blue-700 shadow-sm hover:bg-blue-50 transition">
+                        ดูหลักฐาน demand / access / competition / premises / risk ฉบับเต็ม
+                    </summary>
+                    <div class="mt-4 space-y-5">
+                        {% for group in row.evidence_groups %}
+                        <section>
+                            <h5 class="mb-2 text-xs font-bold uppercase tracking-wider text-slate-700">{{ group.title }}</h5>
+                            <div class="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+                                <table class="min-w-full divide-y divide-slate-200 text-left text-xs">
+                                    <thead class="bg-slate-50 text-slate-600 font-semibold">
+                                        <tr>
+                                            <th class="px-3 py-2">ตัวชี้วัด</th>
+                                            <th class="px-3 py-2">ค่า</th>
+                                            <th class="px-3 py-2">แหล่งข้อมูล</th>
+                                            <th class="px-3 py-2">ช่วงข้อมูล</th>
+                                            <th class="px-3 py-2">ลักษณะ / คำเตือน</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody class="divide-y divide-slate-100">
+                                        {% for metric in group.metrics %}
+                                        <tr class="align-top">
+                                            <td class="px-3 py-2 text-slate-800">{{ metric.label }}</td>
+                                            <td class="whitespace-nowrap px-3 py-2 font-semibold text-slate-900 tabular-nums">
+                                                {% if metric.suppressed %}
+                                                ซ่อนเพื่อคุ้มครองความเป็นส่วนตัว
+                                                {% else %}
+                                                {{ metric.value|default_if_none:"ไม่มีข้อมูล" }} {{ metric.unit|default_if_none:"" }}
+                                                {% endif %}
+                                            </td>
+                                            <td class="px-3 py-2">
+                                                {% for service in metric.source_services %}
+                                                <span class="mr-1 inline-block rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">{{ service }}</span>
+                                                {% empty %}
+                                                ไม่ระบุ
+                                                {% endfor %}
+                                            </td>
+                                            <td class="whitespace-nowrap px-3 py-2 text-slate-600 tabular-nums">
+                                                {% if metric.period_start or metric.period_end %}
+                                                {% if metric.period_start %}{{ metric.period_start|date:"Y-m-d" }}{% else %}?{% endif %}
+                                                – {% if metric.period_end %}{{ metric.period_end|date:"Y-m-d" }}{% else %}?{% endif %}
+                                                {% else %}
+                                                ไม่ระบุ
+                                                {% endif %}
+                                            </td>
+                                            <td class="min-w-64 px-3 py-2 text-slate-600">
+                                                {% if metric.is_proxy %}<span class="font-semibold text-slate-700">Proxy / บริบท</span>{% else %}<span class="font-semibold text-slate-700">ข้อมูลสังเกต</span>{% endif %}
+                                                {% if metric.warning %}<p class="mt-0.5 text-[11px] text-slate-500">{{ metric.warning }}</p>{% endif %}
+                                            </td>
+                                        </tr>
+                                        {% empty %}
+                                        <tr><td colspan="5" class="px-3 py-3 text-slate-500">ไม่มีหลักฐานในหมวดนี้</td></tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                        </section>
+                        {% endfor %}
+
+                        <section>
+                            <h5 class="mb-2 text-xs font-bold uppercase tracking-wider text-slate-700">กิจการทะเบียนใกล้เคียงและเกณฑ์จำแนก</h5>
+                            <div class="overflow-x-auto rounded-lg border border-slate-200 bg-white">
+                                <table class="min-w-full divide-y divide-slate-200 text-left text-xs">
+                                    <thead class="bg-slate-50 text-slate-600 font-semibold">
+                                        <tr>
+                                            <th class="px-3 py-2">ชื่อกิจการ</th>
+                                            <th class="px-3 py-2">ประเภทธุรกิจ / TSIC</th>
+                                            <th class="px-3 py-2">หมวด</th>
+                                            <th class="px-3 py-2">สถานะ</th>
+                                            <th class="px-3 py-2">ระยะทาง</th>
+                                            <th class="px-3 py-2">ฐานการจำแนก</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody class="divide-y divide-slate-100">
+                                        {% for business in row.classifications %}
+                                        <tr class="align-top">
+                                            <td class="px-3 py-2 font-medium text-slate-800">{{ business.store_name }}</td>
+                                            <td class="px-3 py-2 text-slate-600">{{ business.business_type_th }} / <span class="font-mono">{{ business.tsic_code }}</span></td>
+                                            <td class="px-3 py-2"><span class="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">{{ business.category }}</span></td>
+                                            <td class="px-3 py-2">{% if business.is_active %}<span class="text-emerald-700 font-medium">เปิดตามทะเบียน</span>{% else %}<span class="text-slate-500">ปิดตามทะเบียน</span>{% endif %}</td>
+                                            <td class="px-3 py-2 tabular-nums text-slate-700">{{ business.distance_km|floatformat:2 }} กม.</td>
+                                            <td class="px-3 py-2 text-slate-500">{{ business.basis }}</td>
+                                        </tr>
+                                        {% empty %}
+                                        <tr><td colspan="6" class="px-3 py-3 text-slate-500">ไม่มีรายการกิจการที่จำแนกได้ในรัศมี</td></tr>
+                                        {% endfor %}
+                                    </tbody>
+                                </table>
+                            </div>
+                            <p class="mt-2 text-xs text-slate-500">
+                                ไม่แสดงชื่อเจ้าของกิจการ; การจำแนก TSIC/คำอธิบายเป็น mapping ชั่วคราวและควรตรวจทาน
+                            </p>
+                        </section>
+                    </div>
+                </details>
+            </article>
+            {% empty %}
+            <p class="rounded-xl border border-slate-200 bg-slate-50 p-6 text-center text-sm text-slate-500">ไม่มีรายการทำเลสำหรับหลักฐานเชิงธุรกิจ</p>
+            {% endfor %}
+        </div>
     </section>
 </div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js" crossorigin="anonymous"></script>
+<script>
+    document.addEventListener("DOMContentLoaded", function () {
+        const chartsElement = document.getElementById("integration-dimension-charts");
+        if (!chartsElement || typeof window.Chart === "undefined") return;
+
+        let chartSpecs = [];
+        try {
+            chartSpecs = JSON.parse(chartsElement.textContent);
+        } catch (err) {
+            console.error("Failed to parse integration dimension charts JSON", err);
+            return;
+        }
+
+        chartSpecs.forEach(function (spec) {
+            const canvas = document.getElementById(spec.chart_id);
+            if (!canvas) return;
+
+            const isHorizontal = spec.kind === "horizontal_bar";
+            const datasets = spec.datasets.map(function (ds) {
+                const isLine = spec.kind === "combo" && ds.chart_type === "line";
+                if (isLine) {
+                    return {
+                        type: "line",
+                        label: ds.label,
+                        data: ds.data,
+                        borderColor: ds.color,
+                        backgroundColor: ds.color,
+                        borderWidth: 2.5,
+                        borderDash: ds.dashed ? [6, 4] : [],
+                        pointRadius: 3,
+                        pointHoverRadius: 5,
+                        tension: 0.3,
+                        spanGaps: true,
+                        yAxisID: ds.y_axis_id || "y",
+                        order: 1,
+                    };
+                }
+                return {
+                    type: "bar",
+                    label: ds.label,
+                    data: ds.data,
+                    backgroundColor: ds.color + "cc",
+                    borderColor: ds.color,
+                    borderWidth: 1.5,
+                    borderRadius: 6,
+                    maxBarThickness: isHorizontal ? 24 : 38,
+                    yAxisID: isHorizontal ? undefined : (ds.y_axis_id || "y"),
+                    order: 2,
+                };
+            });
+
+            const scales = isHorizontal
+                ? {
+                      x: {
+                          beginAtZero: true,
+                          title: {
+                              display: Boolean(spec.y_label),
+                              text: spec.y_label,
+                              font: { size: 11, weight: "600" },
+                              color: "#475569",
+                          },
+                          grid: { color: "#f1f5f9" },
+                          ticks: { color: "#64748b", font: { size: 11 } },
+                      },
+                      y: {
+                          grid: { display: false },
+                          ticks: { color: "#334155", font: { size: 11, weight: "500" } },
+                      },
+                  }
+                : {
+                      x: {
+                          grid: { display: false },
+                          ticks: { color: "#334155", font: { size: 11 }, maxRotation: 25 },
+                      },
+                      y: {
+                          type: "linear",
+                          position: "left",
+                          beginAtZero: true,
+                          title: {
+                              display: Boolean(spec.y_label),
+                              text: spec.y_label,
+                              font: { size: 11, weight: "600" },
+                              color: "#475569",
+                          },
+                          grid: { color: "#f1f5f9" },
+                          ticks: { color: "#64748b", font: { size: 11 } },
+                      },
+                  };
+
+            if (!isHorizontal && spec.y1_label) {
+                scales.y1 = {
+                    type: "linear",
+                    position: "right",
+                    beginAtZero: true,
+                    title: {
+                        display: true,
+                        text: spec.y1_label,
+                        font: { size: 11, weight: "600" },
+                        color: "#059669",
+                    },
+                    grid: { drawOnChartArea: false },
+                    ticks: { color: "#059669", font: { size: 11 } },
+                };
+            }
+
+            new window.Chart(canvas, {
+                type: "bar",
+                data: {
+                    labels: spec.labels,
+                    datasets: datasets,
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    indexAxis: isHorizontal ? "y" : "x",
+                    interaction: {
+                        mode: isHorizontal ? "nearest" : "index",
+                        intersect: isHorizontal,
+                    },
+                    plugins: {
+                        legend: {
+                            position: "top",
+                            labels: {
+                                boxWidth: 12,
+                                boxHeight: 12,
+                                usePointStyle: true,
+                                pointStyle: "rectRounded",
+                                color: "#334155",
+                                font: { size: 11, weight: "600" },
+                            },
+                        },
+                        tooltip: {
+                            backgroundColor: "#0f172a",
+                            titleFont: { size: 12, weight: "700" },
+                            bodyFont: { size: 11 },
+                            padding: 10,
+                            cornerRadius: 8,
+                        },
+                    },
+                    scales: scales,
+                },
+            });
+        });
+    });
+</script>
 <script>
     document.addEventListener("DOMContentLoaded", function () {
         const mapElement = document.getElementById("integration-map");
@@ -447,20 +988,52 @@
             }).addTo(selectedRadiusLayer);
         }
 
+        const SERVICE_ICON_PATHS = {
+            realestate: '<path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5M5.25 9.75V20.25h13.5V9.75M9.75 20.25v-6h4.5v6" />',
+            labor: '<path stroke-linecap="round" stroke-linejoin="round" d="M3.75 21h16.5M4.5 3h15v18h-15V3zm3.75 4.5h1.5m4.5 0h1.5m-7.5 3.75h1.5m4.5 0h1.5m-7.5 3.75h1.5m4.5 0h1.5" />',
+            villages: '<path stroke-linecap="round" stroke-linejoin="round" d="M15 19.128a9.38 9.38 0 002.625.372 9.337 9.337 0 004.121-.952 4.125 4.125 0 00-7.533-2.493M15 19.128v-.003c0-1.113-.285-2.16-.786-3.07M15 19.128v.106A12.318 12.318 0 018.624 21c-2.331 0-4.512-.645-6.374-1.766l-.001-.109a6.375 6.375 0 0111.964-3.07M12 6.375a3.375 3.375 0 11-6.75 0 3.375 3.375 0 016.75 0zm8.25 2.25a2.625 2.625 0 11-5.25 0 2.625 2.625 0 015.25 0z" />',
+            registry: '<path stroke-linecap="round" stroke-linejoin="round" d="M13.5 21v-7.5a.75.75 0 01.75-.75h3a.75.75 0 01.75.75V21m-4.5 0H2.36m11.14 0H18m0 0h3.64m-1.39 0V9.349m-16.5 11.65V9.35m0 0a3.001 3.001 0 003.75-.615A2.993 2.993 0 009.75 9.75c.896 0 1.7-.393 2.25-1.016a2.993 2.993 0 002.25 1.016c.896 0 1.7-.393 2.25-1.016a3.001 3.001 0 003.75.614m-16.5 0a3.004 3.004 0 01-.621-4.72L4.318 3.44A1.5 1.5 0 015.378 3h13.243a1.5 1.5 0 011.06.44l1.19 1.189a3 3 0 01-.621 4.72" />',
+            traffic: '<path stroke-linecap="round" stroke-linejoin="round" d="M8.25 18.75a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m3 0h6m-9 0H3.375a1.125 1.125 0 01-1.125-1.125V14.25m17.25 4.5a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m3 0h1.125c.621 0 1.129-.504 1.09-1.124a17.902 17.902 0 00-3.213-9.193 2.056 2.056 0 00-1.58-.86H14.25M16.5 18.75h-2.25m0-11.177v-.958c0-.568-.422-1.048-.987-1.106a48.554 48.554 0 00-10.026 0 1.106 1.106 0 00-.987 1.106v7.635m12-6.677v6.677m0 4.5v-4.5m0 0h-12" />',
+            telco: '<path stroke-linecap="round" stroke-linejoin="round" d="M8.288 15.038a5.25 5.25 0 017.424 0M5.106 11.856c3.807-3.808 9.98-3.808 13.788 0M1.924 8.674c5.565-5.565 14.587-5.565 20.152 0M12.53 18.22l-.53.53-.53-.53a.75.75 0 011.06 0z" />',
+            weather: '<path stroke-linecap="round" stroke-linejoin="round" d="M2.25 15a4.5 4.5 0 004.5 4.5H18a3.75 3.75 0 001.332-7.257 3 3 0 00-3.758-3.848 5.25 5.25 0 00-10.233 2.33A4.502 4.502 0 002.25 15z" />',
+            fire: '<path stroke-linecap="round" stroke-linejoin="round" d="M15.362 5.214A8.252 8.252 0 0112 21 8.25 8.25 0 016.038 7.048 8.287 8.287 0 009 9.6a8.983 8.983 0 013.361-6.867 8.21 8.21 0 003 2.48z" /><path stroke-linecap="round" stroke-linejoin="round" d="M12 18a3.75 3.75 0 00.495-7.467 5.99 5.99 0 00-1.925 3.546 5.974 5.974 0 01-2.133-1A3.75 3.75 0 0012 18z" />',
+            hospital: '<path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" />',
+        };
+
+        function buildServiceSvg(service, sizeClass) {
+            const paths = SERVICE_ICON_PATHS[service] || '<circle cx="12" cy="12" r="5" />';
+            return `<svg class="${sizeClass}" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">${paths}</svg>`;
+        }
+
+        document.querySelectorAll("[data-service-icon]").forEach(function (el) {
+            el.innerHTML = buildServiceSvg(el.dataset.serviceIcon, "h-3 w-3");
+        });
+
+        function createServiceIcon(serviceName, color) {
+            const isRental = serviceName === "realestate";
+            const size = isRental ? 32 : 26;
+            const svgSize = isRental ? "h-4 w-4" : "h-3.5 w-3.5";
+            const ringStyle = isRental ? `box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.25), 0 2px 6px rgba(15, 23, 42, 0.35);` : `box-shadow: 0 2px 5px rgba(15, 23, 42, 0.28);`;
+            return L.divIcon({
+                className: "integration-pin-wrapper",
+                html: `<div class="integration-pin flex items-center justify-center rounded-full border-2 border-white text-white" style="width:${size}px;height:${size}px;background-color:${color};${ringStyle}">${buildServiceSvg(serviceName, svgSize)}</div>`,
+                iconSize: [size, size],
+                iconAnchor: [size / 2, size / 2],
+                popupAnchor: [0, -(size / 2)],
+            });
+        }
+
         markers.forEach(function (item) {
             const service = serviceLayers[item.service];
             if (!service) {
                 throw new Error(`Unknown Integration map service: ${item.service}`);
             }
 
-            const marker = L.circleMarker(
+            const marker = L.marker(
                 [item.latitude, item.longitude],
                 {
-                    radius: 8,
-                    color: service.color,
-                    fillColor: service.color,
-                    fillOpacity: 0.85,
-                    weight: 2,
+                    icon: createServiceIcon(item.service, service.color),
+                    zIndexOffset: item.service === "realestate" ? 500 : 0,
                 }
             );
             const popup = document.createElement("div");
@@ -550,12 +1123,23 @@
             });
         });
 
+        function setRadiusVisibility(isVisible) {
+            if (!radiusToggle || radiusToggle.disabled) return;
+            radiusToggle.checked = isVisible;
+            if (isVisible) {
+                radiusLayer.addTo(map);
+            } else {
+                map.removeLayer(radiusLayer);
+            }
+        }
+
         document
             .getElementById("map-service-select-all")
             .addEventListener("click", function () {
                 serviceFilters.forEach(function (input) {
                     if (!input.disabled) setServiceVisibility(input, true);
                 });
+                setRadiusVisibility(true);
                 updateFilterSummary();
             });
         document
@@ -564,14 +1148,11 @@
                 serviceFilters.forEach(function (input) {
                     if (!input.disabled) setServiceVisibility(input, false);
                 });
+                setRadiusVisibility(false);
                 updateFilterSummary();
             });
         radiusToggle?.addEventListener("change", function () {
-            if (radiusToggle.checked) {
-                radiusLayer.addTo(map);
-            } else {
-                map.removeLayer(radiusLayer);
-            }
+            setRadiusVisibility(radiusToggle.checked);
         });
         updateFilterSummary();
 

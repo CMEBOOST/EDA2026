@@ -1,6 +1,7 @@
 from django.shortcuts import render
 
 from .analysis import build_map_markers
+from .comparison import build_head_to_head_comparison, build_stage_gate_ranking
 from .services import build_integration_report, load_snapshot
 
 
@@ -20,6 +21,17 @@ MAP_SERVICE_OPTIONS = (
 def integration(request):
     snapshot = load_snapshot()
     report = build_integration_report(snapshot)
+    head_to_head = build_head_to_head_comparison(snapshot, report)
+    head_to_head_charts = (
+        [
+            dim.chart.model_dump(mode="json")
+            for dim in head_to_head.dimensions
+            if dim.chart is not None
+        ]
+        if head_to_head
+        else []
+    )
+    stage_gate_rows = build_stage_gate_ranking(snapshot, report)
     map_markers = [
         marker.model_dump(mode="json")
         for marker in build_map_markers(snapshot)
@@ -62,6 +74,9 @@ def integration(request):
         "integration/integration.html",
         {
             "report": report,
+            "head_to_head": head_to_head,
+            "head_to_head_charts": head_to_head_charts,
+            "stage_gate_rows": stage_gate_rows,
             "candidate_rows": candidate_rows,
             "map_markers": map_markers,
             "map_rental_marker_count": map_rental_marker_count,

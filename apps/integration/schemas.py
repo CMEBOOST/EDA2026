@@ -155,3 +155,77 @@ class IntegrationReport(BaseModel):
     )
     source_status: list[SourceStatus] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+
+
+ComparisonAdvantage = Literal["left", "right", "tie", "context"]
+
+
+class ChartDataset(BaseModel):
+    label: str
+    data: list[float | None] = Field(default_factory=list)
+    chart_type: Literal["bar", "line"] = "bar"
+    color: str
+    y_axis_id: Literal["y", "y1"] = "y"
+    dashed: bool = False
+
+
+class DimensionChart(BaseModel):
+    chart_id: str
+    title: str
+    subtitle: str
+    kind: Literal["bar", "horizontal_bar", "combo"]
+    labels: list[str] = Field(default_factory=list)
+    datasets: list[ChartDataset] = Field(default_factory=list)
+    y_label: str
+    y1_label: str | None = None
+
+
+class ComparisonMetricRow(BaseModel):
+    label: str
+    left_value: str
+    right_value: str
+    advantage: ComparisonAdvantage = "context"
+    note: str | None = None
+
+
+class ComparisonDimension(BaseModel):
+    key: str
+    title: str
+    source_services: list[ServiceName] = Field(default_factory=list)
+    advantage: Literal["left", "right", "tie"]
+    verdict_label: str
+    summary: str
+    rows: list[ComparisonMetricRow] = Field(default_factory=list)
+    chart: DimensionChart | None = None
+
+
+class HeadToHeadComparison(BaseModel):
+    left: CandidateBaseline
+    right: CandidateBaseline
+    is_verified_pair: bool = False
+    ground_truth_alert: str | None = None
+    key_reasons: list[str] = Field(default_factory=list)
+    tradeoffs: list[str] = Field(default_factory=list)
+    dimensions: list[ComparisonDimension] = Field(default_factory=list)
+
+
+StageGateTier = Literal["tier_a", "tier_b", "tier_c", "disqualified"]
+
+
+class StageGateRow(BaseModel):
+    listing: RealEstateListingRecord
+    baseline_rank: int = Field(ge=1)
+    tier: StageGateTier
+    tier_label: str
+    passes_open_zone: bool
+    passes_parking: bool
+    passes_store_size: bool
+    gate_summary: str
+    total_target_people: float = Field(ge=0)
+    target_worker_sample_count: int = Field(ge=0)
+    target_people_per_1k_rent: float = Field(ge=0)
+    rent_per_sqm: float = Field(gt=0)
+    nearest_traffic_km: float | None = None
+    direct_competitors: int | None = None
+    complements: int | None = None
+    positioning_note: str
