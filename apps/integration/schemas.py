@@ -38,6 +38,12 @@ ServiceName = Literal[
     "fire",
     "hospital",
 ]
+BusinessCategory = Literal[
+    "direct_competitor",
+    "substitute",
+    "complement",
+    "other",
+]
 
 
 class SourceStatus(BaseModel):
@@ -90,6 +96,17 @@ class MetricEvidence(BaseModel):
     warning: str | None = None
 
 
+class BusinessClassification(BaseModel):
+    source_seq: int
+    store_name: str
+    tsic_code: str
+    business_type_th: str
+    category: BusinessCategory
+    is_active: bool
+    distance_km: float = Field(ge=0)
+    basis: str
+
+
 class BaselineMatch(BaseModel):
     entity_id: str
     distance_km: float = Field(ge=0)
@@ -113,6 +130,9 @@ class CandidateBusinessEvidence(BaseModel):
     demand: list[MetricEvidence] = Field(default_factory=list)
     competition: list[MetricEvidence] = Field(default_factory=list)
     premises: list[MetricEvidence] = Field(default_factory=list)
+    business_classifications: list[BusinessClassification] = Field(
+        default_factory=list
+    )
     access: list[MetricEvidence] = Field(default_factory=list)
     operating_context: list[MetricEvidence] = Field(default_factory=list)
     risk: list[MetricEvidence] = Field(default_factory=list)

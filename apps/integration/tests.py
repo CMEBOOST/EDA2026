@@ -704,3 +704,326 @@ class AssignmentBaselineTests(SimpleTestCase):
             [item.listing.listing_id for item in baseline],
             ["A", "B"],
         )
+
+
+class MarketEvidenceTests(SimpleTestCase):
+    def _listing(
+        self,
+        listing_id="listing-1",
+        rent_baht=25000,
+        area_sqm=100,
+        parking_slots=2,
+    ):
+        from core.schemas import RealEstateListingRecord
+
+        return RealEstateListingRecord(
+            listing_id=listing_id,
+            title=f"Test listing {listing_id}",
+            rent_baht=rent_baht,
+            area_sqm=area_sqm,
+            parking_slots=parking_slots,
+            address="Test address",
+            latitude=15.0,
+            longitude=104.0,
+        )
+
+    def _snapshot(
+        self,
+        listings=None,
+        stores=None,
+        products=None,
+        customers=None,
+        transactions=None,
+        villages=None,
+        establishments=None,
+        holidays=None,
+    ):
+        from apps.integration.schemas import IntegrationSnapshot, SourceStatus
+
+        return IntegrationSnapshot(
+            listings=listings or [self._listing()],
+            pos_stores=stores or [],
+            pos_products=products or [],
+            pos_customers=customers or [],
+            pos_transactions=transactions or [],
+            villages=villages or [],
+            registry_establishments=establishments or [],
+            registry_holidays=holidays or [],
+            source_status=[
+                SourceStatus(
+                    service="realestate",
+                    status="available",
+                    record_count=len(listings or [self._listing()]),
+                ),
+                SourceStatus(
+                    service="pos",
+                    status=(
+                        "available"
+                        if stores or products or customers or transactions
+                        else "unavailable"
+                    ),
+                    record_count=len(stores or [])
+                    + len(products or [])
+                    + len(customers or [])
+                    + len(transactions or []),
+                ),
+                SourceStatus(
+                    service="registry",
+                    status="available" if establishments or holidays else "unavailable",
+                    record_count=len(establishments or []) + len(holidays or []),
+                ),
+            ],
+        )
+
+    def _establishment(
+        self,
+        source_seq,
+        tsic_code,
+        business_type_th,
+        status="ยังดำเนินกิจการ",
+        latitude=15.0,
+        longitude=104.0,
+    ):
+        from core.schemas import RegistryEstablishmentRecord
+
+        return RegistryEstablishmentRecord(
+            source_seq=source_seq,
+            registration_no=f"{source_seq:013d}",
+            branch_no=f"{source_seq:05d}",
+            entity_type="นิติบุคคล",
+            store_name=f"Test business {source_seq}",
+            tsic_code=tsic_code,
+            business_type_th=business_type_th,
+            address_th="Test address",
+            province="อุบลราชธานี",
+            latitude=latitude,
+            longitude=longitude,
+            registered_date=date(2020, 1, 1),
+            status=status,
+            dissolved_date=date(2024, 1, 1) if status == "เลิกกิจการ" else None,
+        )
+
+    def _metric(self, evidence, key):
+        metrics = evidence.demand + evidence.premises + evidence.competition
+        return next(metric for metric in metrics if metric.key == key)
+
+    def _build(self, snapshot):
+        from apps.integration.analysis import build_market_evidence
+
+        return build_market_evidence(snapshot)
+
+    def test_pos_uses_local_2025_data_and_does_not_infer_category_sales(self):
+        from core.schemas import (
+            PosProductRecord,
+            PosStoreRecord,
+            PosTransactionRecord,
+        )
+
+        store = PosStoreRecord(
+            store_code="store-1",
+            store_name="Test store",
+            store_type="premium",
+            province_code="34",
+            size_sqm=100,
+            open_date="2020-01-01",
+        )
+        products = [
+            PosProductRecord(
+                sku=f"sku-{index}",
+                product_name=f"Catalog item {index}",
+                category="imported-food",
+                unit_price=100,
+                unit_cost=50,
+            )
+            for index in range(2)
+        ]
+        transactions = [
+            PosTransactionRecord(
+                txn_id=1,
+                txn_time=datetime(2024, 12, 31, 17, tzinfo=timezone.utc),
+                store_code="store-1",
+                customer_id=None,
+                channel="in_store",
+                payment_method="cash",
+                basket_size=1,
+                total_amount=100,
+            ),
+            PosTransactionRecord(
+                txn_id=2,
+                txn_time=datetime(2025, 12, 31, 16, 59, tzinfo=timezone.utc),
+                store_code="store-1",
+                customer_id="customer-1",
+                channel="in_store",
+                payment_method="cash",
+                basket_size=2,
+                total_amount=200,
+            ),
+            PosTransactionRecord(
+                txn_id=3,
+                txn_time=datetime(2025, 12, 31, 17, tzinfo=timezone.utc),
+                store_code="store-1",
+                customer_id="customer-2",
+                channel="in_store",
+                payment_method="cash",
+                basket_size=3,
+                total_amount=300,
+            ),
+        ]
+        evidence = self._build(
+            self._snapshot(
+                stores=[store],
+                products=products,
+                transactions=transactions,
+            )
+        )["listing-1"]
+
+        txn_count = self._metric(evidence, "pos_transaction_count_2025")
+        gross_sales = self._metric(evidence, "pos_gross_sales_baht_2025")
+        missing_customer = self._metric(
+            evidence,
+            "pos_transactions_without_customer_id_2025",
+        )
+        catalog_count = self._metric(
+            evidence,
+            "catalog_products_category:imported-food",
+        )
+
+        self.assertEqual(txn_count.value, 2)
+        self.assertEqual(txn_count.period_start, date(2025, 1, 1))
+        self.assertEqual(txn_count.period_end, date(2025, 12, 31))
+        self.assertEqual(gross_sales.value, 300)
+        self.assertEqual(missing_customer.value, 1)
+        self.assertEqual(catalog_count.value, 2)
+        self.assertTrue(catalog_count.warning)
+        self.assertFalse(any("sales_by_category" in metric.key for metric in evidence.demand))
+
+    def test_village_member_groups_below_ten_are_suppressed(self):
+        from core.schemas import PosCustomerRecord, VillageRecord
+
+        customers = [
+            PosCustomerRecord(
+                customer_id=f"small-{index}",
+                gender="unknown",
+                birth_year=1990,
+                province_code="34",
+                signup_date="2025-01-01",
+                member_tier="regular",
+                monthly_income=30000,
+                village_code="34010401",
+            )
+            for index in range(9)
+        ] + [
+            PosCustomerRecord(
+                customer_id=f"large-{index}",
+                gender="unknown",
+                birth_year=1990,
+                province_code="34",
+                signup_date="2025-01-01",
+                member_tier="regular",
+                monthly_income=30000,
+                village_code="34010402",
+            )
+            for index in range(10)
+        ]
+        villages = [
+            VillageRecord(
+                village_code=code,
+                name=f"Test village {code}",
+                moo=1,
+                subdistrict="Test subdistrict",
+                district="Test district",
+                latitude=15.0,
+                longitude=104.0,
+                households=10,
+                population=30,
+                avg_income_per_person=50000,
+                low_income_households=0,
+                reported_date="01/01/2568",
+                data_year=2568,
+            )
+            for code in ("34010401", "34010402")
+        ]
+        evidence = self._build(
+            self._snapshot(customers=customers, villages=villages)
+        )["listing-1"]
+
+        self.assertEqual(
+            self._metric(evidence, "pos_members_village:34010402").value,
+            10,
+        )
+        suppressed = self._metric(evidence, "pos_member_groups_suppressed")
+        self.assertIsNone(suppressed.value)
+        self.assertTrue(suppressed.suppressed)
+        self.assertNotIn(
+            "pos_members_village:34010401",
+            [metric.key for metric in evidence.demand],
+        )
+
+    def test_registry_mapping_separates_categories_and_closed_businesses(self):
+        establishments = [
+            self._establishment(1, "47111", "ร้านค้าปลีกอาหาร"),
+            self._establishment(2, "47213", "ร้านเบเกอรี่"),
+            self._establishment(3, "56101", "ร้านกาแฟ"),
+            self._establishment(4, "99999", "กิจการอื่น"),
+            self._establishment(5, "47111", "ร้านค้าปลีกเดิม", status="เลิกกิจการ"),
+            self._establishment(6, "99998", "ร้านอาหารตามสั่ง"),
+        ]
+        evidence = self._build(
+            self._snapshot(establishments=establishments)
+        )["listing-1"]
+
+        classifications = {
+            item.source_seq: item for item in evidence.business_classifications
+        }
+
+        self.assertEqual(classifications[1].category, "direct_competitor")
+        self.assertEqual(classifications[2].category, "substitute")
+        self.assertEqual(classifications[3].category, "complement")
+        self.assertEqual(classifications[4].category, "other")
+        self.assertEqual(classifications[6].category, "complement")
+        self.assertIn("Business description", classifications[6].basis)
+        self.assertFalse(classifications[5].is_active)
+        self.assertEqual(
+            self._metric(
+                evidence,
+                "registry_active_direct_competitor_within_2km",
+            ).value,
+            1,
+        )
+        self.assertEqual(
+            self._metric(evidence, "registry_closed_within_2km").value,
+            1,
+        )
+        self.assertTrue(classifications[1].basis)
+
+    def test_each_listing_receives_its_own_premises_metrics(self):
+        listings = [
+            self._listing("listing-a", rent_baht=20000, area_sqm=80, parking_slots=1),
+            self._listing("listing-b", rent_baht=40000, area_sqm=120, parking_slots=4),
+        ]
+        evidence = self._build(self._snapshot(listings=listings))
+
+        self.assertEqual(
+            self._metric(evidence["listing-a"], "listing_rent_baht").value,
+            20000,
+        )
+        self.assertEqual(
+            self._metric(evidence["listing-a"], "listing_area_sqm").value,
+            80,
+        )
+        self.assertEqual(
+            self._metric(evidence["listing-a"], "listing_parking_slots").value,
+            1,
+        )
+        self.assertEqual(
+            self._metric(evidence["listing-b"], "listing_rent_baht").value,
+            40000,
+        )
+        self.assertEqual(
+            self._metric(evidence["listing-b"], "listing_area_sqm").value,
+            120,
+        )
+        self.assertEqual(
+            self._metric(evidence["listing-b"], "listing_parking_slots").value,
+            4,
+        )
