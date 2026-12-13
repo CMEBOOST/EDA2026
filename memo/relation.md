@@ -1,38 +1,33 @@
 # แผนผังความสัมพันธ์และการเชื่อมโยงข้อมูล (Data Relationships & Linkage Map)
 
-เอกสารนี้สรุปแหล่งข้อมูล ตารางในฐานข้อมูล SQLite คอลัมน์ที่ใช้เชื่อมโยง และเงื่อนไขทางธุรกิจของโปรเจกต์กลุ่ม 4 (**ร้านสินค้านำเข้าและอาหารพรีเมียม จ.อุบลราชธานี**) สำหรับใช้อ้างอิงตอนพัฒนาแอป `integration` และใช้ตอบ **สิ่งที่ต้องส่งข้อที่ 2 (แผนผังการเชื่อมข้อมูล)**
+เอกสารนี้สรุปแหล่งข้อมูล ตารางในฐานข้อมูล SQLite คอลัมน์ที่ใช้เชื่อมโยง และขอบเขตการวิเคราะห์ของโปรเจกต์กลุ่ม 4 (**ร้านสินค้านำเข้าและอาหารพรีเมียม จ.อุบลราชธานี**) รวมทั้งบันทึกว่า relationship ใดถูกใช้จริงใน `integration`
 
 ---
 
-## 1. การแบ่งระดับการใช้ข้อมูล (2-Layer Strategy)
+## 1. การแบ่งระดับการใช้ข้อมูล (2-Track Strategy)
 
-1. **Layer 1 — ข้อมูลหลักสำหรับสูตรตัดสิน (Core Decision Data):**
-   - ใช้คำนวณค่า **`ลูกค้าเป้าหมาย (คน)`** เพื่อจัดอันดับห้องเช่าทั้ง **7 ห้อง** ตามเกณฑ์โจทย์อย่างเคร่งครัด
-   - ประกอบด้วย 3 แหล่ง: **`realestate`** (พิกัดห้องเช่า) + **`labor`** (พิกัดที่ทำงาน & เงินเดือนลูกจ้าง) + **`villages`** (พิกัดหมู่บ้าน & รายได้เฉลี่ย จปฐ.)
-2. **Layer 2 — ข้อมูลเชิงลึกเสริมการวิเคราะห์ธุรกิจ (Supporting Market Intelligence):**
-   - **ไม่นำไปบวกปนในสูตรคะแนนหลัก** แต่ใช้อธิบายกำลังซื้อจริงในพื้นที่ พฤติกรรมการช้อปปิ้ง ช่วงเวลาเปิด-ปิดร้าน และหมวดสินค้าที่เหมาะสม
-   - ประกอบด้วย: **`pos`** (เชื่อมกับหมู่บ้านผ่าน `village_code` และเชื่อมกับทะเบียนสาขาผ่าน `registry_branch_no`)
-   - และ **`weather`** (เชื่อมกับ POS ผ่าน "วันที่" และเชื่อมกับห้องเช่าผ่าน "สถานีที่ใกล้ที่สุด" — ทั้งสองอย่างคำนวณใน `integration`)
-   - และ **`traffic`** (เชื่อมกับ POS ผ่าน "ชั่วโมงและวันที่เริ่มนับ `period_start` (+07:00)" และเชื่อมกับห้องเช่าทั้ง 7 แห่งผ่านระยะทาง Haversine ไปยังจุดตรวจวัดบน ถ.มิตรภาพ — คำนวณใน `integration`)
-   - และ **`telco`** (เชื่อมความหนาแน่นผู้ใช้งานมือถือรายชั่วโมง `hour_start` (`+07:00`) กับชั่วโมงของ `POS`/`Traffic` และเชื่อมเสาสัญญาณ `CT34xxxx` ทั้ง 4 ต้นกับห้องเช่าทั้ง 7 แห่งผ่านระยะทาง Haversine — คำนวณใน `integration`)
-   - และ **`registry`** (ทะเบียนพาณิชย์ จ.อุบลฯ `TIS-620/cp874` เชื่อม `branch_no = "00082"` กับ `PosStore.registry_branch_no` เพื่อระบุพิกัดจริงของห้าง `S3401`, วิเคราะห์ระบบนิเวศร้านค้าที่ยังเปิดอยู่รอบห้องเช่า 2.0 กม. และเชื่อมปฏิทิน `RegistryHoliday` ปี 2025 กับ `POS`/`Traffic`/`Telco`)
-   - และ **`hospital`** (ข้อมูลโรงพยาบาลและบริการสุขภาพ FHIR R4 จ.อุบลฯ 3 แห่ง เชื่อม `HospitalPatient.village_code` กับ `Village.village_code` เพื่อดูสัดส่วนสิทธิข้าราชการ/ประกันสังคมและภาระโรค NCDs/ทางเดินหายใจ และเชื่อมเวลา `start_time (+07:00)` รายวันกับ `WeatherDaily.pm25_ugm3`)
-   - และ **`fire`** (สถานีดับเพลิง 2 แห่งและบันทึกเหตุเพลิงไหม้ Legacy XML ปี พ.ศ. 2568 จ.อุบลฯ 122 เหตุการณ์จริง เชื่อมเชิงพื้นที่กับห้องเช่าทั้ง 7 แห่งเพื่อประเมินความเสี่ยงอัคคีภัยอาคารพาณิชย์ และเชื่อมเชิงเวลากับ `WeatherDaily.pm25_ugm3` & `HospitalEncounter` โรคทางเดินหายใจ `J069`)
+1. **Track 1 — Baseline ตามโจทย์:** ใช้ `RealEstateListing` เชื่อมเชิงพื้นที่กับสถานที่ทำงาน `LaborCompany` และ `Village` ภายใน 2 กม.; กรองเงินเดือนและรายได้ตามเกณฑ์ แล้วรวม `sample_weight` กับประชากรหมู่บ้านเพื่อแสดงองค์ประกอบและลำดับ baseline ของทั้ง 7 ทำเล
+2. **Track 2 — หลักฐานเชิงธุรกิจ:** แสดง POS, registry, premises, traffic, telco, weather, fire และข้อมูล `HospitalOrganization` เป็นตัวชี้วัดแยกตามทำเล พร้อมที่มา ช่วงข้อมูล และคำเตือน
+3. **ไม่รวมเป็นคะแนน:** Track 2 ไม่ถูกบวกเข้า baseline และไม่มีคะแนนรวมธุรกิจ; หลักฐานเป็นข้อมูลสังเกตหรือ proxy ไม่ใช่การพยากรณ์ยอดขายหรือผลเชิงเหตุและผล
+4. **เวลาและข้อจำกัด:** `/integration/` อ่าน snapshot จากฐานข้อมูลแบบ read-only; POS ใช้ปี 2025 และเวลาไทย (`Asia/Bangkok`); หลักฐานส่วนใหญ่เป็นข้อมูลปี 2025 จึงไม่ใช่อุปสงค์ปัจจุบันในปี 2026 รายงานแสดงช่วงเวลาที่มีข้อมูลจริง ไม่เติม missing/null เป็นศูนย์
+5. **ความเป็นส่วนตัว:** ไม่แสดงรหัสหรือจำนวนสมาชิก POS แยกตามหมู่บ้าน และซ่อนกลุ่มสมาชิกที่มีจำนวนน้อยกว่า 10; ไม่โหลดหรือใช้ `HospitalPatient`/`HospitalEncounter` ใน Integration และไม่แสดงข้อมูลรายบุคคลหรือเจ้าของกิจการ
 
 ---
 
 ## 2. แผนผังความสัมพันธ์ของตารางทั้งหมด (ER & Spatial Linkage Diagram)
 
+แผนภาพนี้แสดงโครงสร้างตารางและความสัมพันธ์ที่อาจเชื่อมกันได้; ไม่ได้หมายความว่าทุกเส้นเป็นการ join ที่ Integration ใช้จริง รายการ join ที่ใช้งานจริงและสิ่งที่อยู่นอกขอบเขตสรุปไว้ในหัวข้อ 3 โดยเฉพาะข้อมูลผู้ป่วยและ Encounter ที่ไม่ถูกโหลดหรือวิเคราะห์
+
 ```mermaid
 flowchart TB
-    subgraph CORE["Layer 1: ข้อมูลหลักคำนวณคะแนนตัดสิน (รัศมี ≤ 2.0 กม.)"]
+    subgraph CORE["Track 1: Baseline ตามโจทย์ (รัศมี ≤ 2.0 กม.)"]
         RE["🏠 RealEstateListing (realestate)<br/>• listing_id (PK, 7 ห้อง)<br/>• latitude, longitude<br/>• rent_baht, area_sqm"]
         LC["🏢 LaborCompany (labor)<br/>• company_id (PK, 16 บริษัท)<br/>• latitude, longitude (ที่ทำงาน)<br/>• industry_th, employees"]
         LW["👷 LaborWorker (labor)<br/>• worker_id (PK, 316 คน)<br/>• company_id (FK)<br/>• monthly_salary, sample_weight<br/>• home_lat, home_lon"]
         VL["🏡 Village (villages)<br/>• village_code (PK, 43 หมู่บ้าน)<br/>• latitude, longitude<br/>• population, avg_income_per_person<br/>• data_year (2568 หลัก / 2567 สำรอง)"]
     end
 
-    subgraph SUPPORT["Layer 2: ข้อมูลเชิงลึกกำลังซื้อเสริม (POS จ.อุบลฯ รหัสจังหวัด '34')"]
+    subgraph SUPPORT["Track 2: หลักฐานธุรกิจและบริบทพื้นที่"]
         PC["💳 PosCustomer (pos)<br/>• customer_id (PK, 650 คน)<br/>• province_code = '34'<br/>• member_tier, monthly_income<br/>• village_code"]
         PT["🧾 PosTransaction (pos)<br/>• txn_id (PK, 3,586 บิล ปี 2025)<br/>• store_code = 'S3401'<br/>• customer_id (Nullable)<br/>• txn_time (+07:00), total_amount, payment_method"]
         PS["🛒 PosStore (pos)<br/>• store_code = 'S3401'<br/>• province_code = '34'<br/>• registry_branch_no = '00082'"]
@@ -46,8 +41,8 @@ flowchart TB
         RGE["🏪 RegistryEstablishment (registry)<br/>• registration_no + branch_no (Unique, 22 แห่ง)<br/>• tsic_code, status (20 เปิด / 2 เลิก)<br/>• latitude, longitude (สาขา 00082 = POS S3401)"]
         RGH["📅 RegistryHoliday (registry)<br/>• holiday_date + holiday_name (26 รายการ ปี 2025)<br/>• holiday_type (national/substitute vs event)"]
         HO["🏥 HospitalOrganization (hospital)<br/>• hospital_code (PK, 3 แห่ง รพ.อุบลฯ/ป่าตาล/คลองใหม่)<br/>• beds (รวม 977 เตียง), latitude, longitude"]
-        HP["🩺 HospitalPatient (hospital)<br/>• patient_id (1,089 HN → person_key 1,057 คน)<br/>• village_code, insurance_scheme"]
-        HE["📋 HospitalEncounter (hospital)<br/>• encounter_id (2,103 ครั้ง ปี 2025)<br/>• start_time (+07:00), icd10_code (12 โรค)"]
+        HP["🩺 HospitalPatient<br/>มีในฐานข้อมูล; ไม่โหลด/ไม่ใช้ใน Integration"]
+        HE["📋 HospitalEncounter<br/>มีในฐานข้อมูล; ไม่โหลด/ไม่ใช้ใน Integration"]
         FS["🚒 FireStation (fire)<br/>• station_id (PK, 2 แห่ง FS3401/FS3402)<br/>• fire_engines (รวม 10 คัน), latitude, longitude"]
         FI["🔥 FireIncident (fire)<br/>• incident_id (125 รายงาน XML → 122 เหตุจริง ปี 2568)<br/>• reported_at (+07:00), incident_type, damage_baht"]
     end
@@ -56,34 +51,34 @@ flowchart TB
     LC -->|"1 : N (ForeignKey: company_id)<br/>กรอง monthly_salary ≥ 35,000<br/>รวมค่า SUM(sample_weight)"| LW
     RE <-->|"Spatial Join (Haversine ≤ 2.0 กม.)<br/>เทียบพิกัดห้องเช่า กับ พิกัดหมู่บ้าน<br/>กรอง avg_income_per_person ≥ 100,000"| VL
 
-    VL <-.->|"Key Join: village_code<br/>(ตรงกัน 602 / 650 คน ใน 11 หมู่บ้าน)"| PC
-    PC <-.->|"Key Join: customer_id<br/>(บิลสมาชิกอุบล 1,798 บิล)"| PT
+    VL <-.->|"มีความสัมพันธ์ village_code ในฐานข้อมูล<br/>Integration ไม่แสดงจำนวนสมาชิกแยกตามหมู่บ้าน"| PC
+    PC <-.->|"ความสัมพันธ์ในฐานข้อมูลเท่านั้น<br/>ไม่เชื่อมสมาชิกกับใบเสร็จรายบุคคลใน Integration"| PT
     PS -->|"Key Join: store_code ('S3401')"| PT
 
     WS -->|"1 : N (ForeignKey)"| WD
-    WD <-.->|"Temporal Join: obs_date = DATE(txn_time +07:00)"| PT
+    WD <-.->|"ไม่ join POS โดยตรง<br/>สรุปสภาพอากาศของสถานีใกล้ทำเล"| PT
     RE <-.->|"Nearest Station (Haversine)"| WS
 
     TS -->|"1 : N (ForeignKey)"| TR
-    TR <-.->|"Hourly Join: period_start (+07:00) ↔ txn_time"| PT
+    TR <-.->|"ไม่ join กับ POS<br/>สรุปค่าจาก sensor ใกล้ทำเลตามเวลาไทย"| PT
     RE <-.->|"Spatial Proximity (0.55–2.42 กม.)"| TS
 
     TT -->|"1 : N (ForeignKey)"| TF
-    TF <-.->|"Hourly Join: hour_start (+07:00) ↔ txn_time"| PT
+    TF <-.->|"ไม่ join กับ POS<br/>คงค่า active_users ที่ปกปิดเป็น unknown"| PT
     RE <-.->|"Spatial Proximity (0.58–1.50 กม.)"| TT
 
-    PS <-.->|"Key Join: registry_branch_no = branch_no ('00082')<br/>ปลดล็อกพิกัดห้าง S3401 (15.191959, 104.874347)"| RGE
+    PS <-.->|"เทียบ registry_branch_no กับ branch_no<br/>เลขสาขาอย่างเดียว; ไม่ยืนยันเลขทะเบียน"| RGE
     RE <-.->|"Spatial Ecosystem (Haversine ≤ 2.0 กม.)<br/>กรองเฉพาะ status = 'ยังดำเนินกิจการ'"| RGE
-    RGH <-.->|"Date Join (ยุบระดับวันก่อน Join):<br/>holiday_date ↔ DATE(txn_time +07:00)"| PT
+    RGH <-.->|"Join POS ตามวันเวลาไทย<br/>นับบิลวันหยุด/กิจกรรมเทียบวันอื่น"| PT
 
-    HO -->|"1 : N (ForeignKey)"| HP
-    HP -->|"1 : N (ForeignKey)"| HE
-    VL <-.->|"Key Join: village_code<br/>(ตรงกัน 930 HN; นอกจังหวัด 140; บ้านบ่อทอง 19)"| HP
-    WD <-.->|"Daily Join: obs_date ↔ DATE(start_time +07:00)<br/>เทียบฝุ่น PM2.5 กับโรคทางเดินหายใจ (J069/J459)"| HE
+    HO -.->|"ความสัมพันธ์ในฐานข้อมูลเท่านั้น<br/>Integration ใช้เฉพาะองค์กรสถานพยาบาล"| HP
+    HP -.->|"ไม่ใช้ใน Integration"| HE
+    VL -.->|"ไม่ join ข้อมูลผู้ป่วย"| HP
+    WD -.->|"ไม่ join กับ Encounter"| HE
 
     FS -->|"1 : N (ForeignKey)"| FI
-    RE <-.->|"Safety & Proximity (FS3402 2.22–5.72 กม.;<br/>ไฟไหม้บ้านเรือน 6 เหตุในรัศมี ≤ 2.0 กม.)"| FI
-    WD <-.->|"Seasonal/Daily Join: obs_date ↔ DATE(reported_at +07:00)<br/>เผาในที่โล่ง ก.พ.–เม.ย. (79.5%) ↔ PM2.5"| FI
+    RE <-.->|"Spatial context: เหตุไม่ซ้ำภายใน 2 กม.<br/>ยุบรายงานด้วย cluster_primary_id"| FI
+    WD <-.->|"ไม่ join fire กับสภาพอากาศใน Integration"| FI
 ```
 
 ---
@@ -95,25 +90,25 @@ flowchart TB
 | **`RealEstateListing` $\leftrightarrow$ `LaborCompany`** | **เชิงพื้นที่ (Spatial Radius)** | คำนวณระยะทาง Haversine ระหว่าง `(RE.latitude, RE.longitude)` กับ `(LC.latitude, LC.longitude)` **$\le 2.0$ กม.** | ข้อมูลสำรวจปัจจุบัน | คัดกรองบริษัทที่ตั้งอยู่ในรัศมี 2 กม. รอบห้องเช่าแต่ละแห่ง |
 | **`LaborCompany` $\leftrightarrow$ `LaborWorker`** | **เชิงรหัส (ForeignKey `1:N`)** | `LaborWorker.company_id = LaborCompany.id` พร้อมกรอง `monthly_salary >= 35000` | ข้อมูลสำรวจปัจจุบัน | ประมาณการจำนวนพนักงานรายได้สูงจาก `SUM(sample_weight)` |
 | **`RealEstateListing` $\leftrightarrow$ `Village`** | **เชิงพื้นที่ (Spatial Radius)** | คำนวณระยะทาง Haversine ระหว่าง `(RE.latitude, RE.longitude)` กับ `(Village.latitude, Village.longitude)` **$\le 2.0$ กม.** พร้อมกรอง `avg_income_per_person >= 100000` | **ปี พ.ศ. 2568 เป็นหลัก** หากขาดหายใช้ **ปี พ.ศ. 2567** (ตัดแถวที่ว่างทั้ง 2 ปีออก) | นับจำนวนประชากร (`SUM(population)`) ของหมู่บ้านรายได้สูงรอบห้องเช่า |
-| **`Village` $\leftrightarrow$ `PosCustomer`** | **เชิงรหัส (`village_code`)** | `Village.village_code = PosCustomer.village_code` (รหัสหมู่บ้าน 8 หลักขึ้นต้นด้วย `34`) | ข้อมูลสมาชิกสะสม | **(Insight เสริม)** ดูจำนวนสมาชิกห้าง รายได้ต่อเดือน และกำลังซื้อจริงในแต่ละหมู่บ้าน |
-| **`PosCustomer` $\leftrightarrow$ `PosTransaction`** | **เชิงรหัส (`customer_id`)** | `PosCustomer.customer_id = PosTransaction.customer_id` (รหัสรูปแบบ `C-xxxxxx`, รองรับบิลขาจรที่เป็น `NULL`) | **1 ม.ค. – 31 ธ.ค. 2025** (เขตเวลาไทย `+07:00`) | **(Insight เสริม)** วิเคราะห์ยอดซื้อต่อตะกร้า ช่วงเวลาขายดี และวิธีชำระเงินตามระดับสมาชิก |
+| **`Village` $\leftrightarrow$ `PosCustomer`** | **มีความสัมพันธ์ `village_code` ในฐานข้อมูล; ไม่ใช้เชิงพื้นที่ใน Integration** | ไม่ join กับ listing และไม่แสดงรหัสหรือจำนวนสมาชิกแยกตามหมู่บ้าน; สรุปเฉพาะระดับสมาชิกแบบรวม โดยซ่อนกลุ่มที่มีน้อยกว่า 10 | ข้อมูลสมาชิกที่บันทึกไว้ | **(หลักฐานเสริม)** เป็นภาพรวมจากสาขา POS เดิม ไม่ใช่หลักฐานเฉพาะพื้นที่หรือการคาดการณ์ลูกค้า |
+| **`PosCustomer` $\leftrightarrow$ `PosTransaction`** | **มี key relation ในฐานข้อมูล; ไม่ join ใน Integration** | ไม่เชื่อมสมาชิกกับใบเสร็จรายบุคคลในรายงาน | — | หลีกเลี่ยงการเปิดเผยพฤติกรรมซื้อรายบุคคล; วิเคราะห์ธุรกรรมเป็นภาพรวม |
 | **`PosStore` $\leftrightarrow$ `PosTransaction`** | **เชิงรหัส (`store_code`)** | `PosStore.store_code = PosTransaction.store_code` (`"S3401"`) | ปี ค.ศ. 2025 | **(Insight เสริม)** กรองเฉพาะธุรกรรมที่เกิดในสาขาไฮเปอร์มาร์เก็ต จ.อุบลราชธานี |
 | **`WeatherStation` $\leftrightarrow$ `WeatherDaily`** | **เชิงรหัส (ForeignKey `1:N`)** | `WeatherDaily.station_id` + unique `(station, obs_date)` | **1 ม.ค. – 31 ธ.ค. 2025** | เก็บค่าตรวจวัดรายวันต่อสถานี |
-| **`WeatherDaily` $\leftrightarrow$ `PosTransaction`** *(ทำใน `integration`)* | **เชิงเวลา (Temporal)** | `WeatherDaily.obs_date = DATE(PosTransaction.txn_time)` ในเขตเวลา `+07:00` (ใช้สถานี `ST376` เมืองอุบลฯ เป็นตัวแทน) | ปี ค.ศ. 2025 รายวัน | **(Insight เสริม)** ฝน/PM2.5/อุณหภูมิ กระทบยอดขายรายวันหรือไม่ — วันที่สถานีไม่มีข้อมูลต้องตัดออก ห้ามเติมค่า |
-| **`RealEstateListing` $\leftrightarrow$ `WeatherStation`** *(ทำใน `integration`)* | **เชิงพื้นที่ (Nearest)** | Haversine หา `station_id` ที่ใกล้ห้องเช่าที่สุด | ปี ค.ศ. 2025 | **(Insight เสริม)** แสดงค่าเฉลี่ย PM2.5/ฝนของทำเล ไม่นำไปรวมในคะแนนหลัก |
+| **`WeatherDaily` $\leftrightarrow$ `PosTransaction`** | **ไม่ join ใน Integration** | ไม่มีการคำนวณความสัมพันธ์ระหว่างยอด POS กับสภาพอากาศ | — | ห้ามสรุปผลกระทบเชิงเหตุและผลจากรายงานนี้ |
+| **`RealEstateListing` $\leftrightarrow$ `WeatherStation` / `WeatherDaily`** | **เชิงพื้นที่ (Nearest) แล้วสรุปวันที่สังเกตได้** | เลือกสถานีใกล้ listing ที่สุดด้วย Haversine และอ่านเฉพาะ `WeatherDaily` ของสถานีนั้น | ช่วงวันที่ที่มี records; ไม่เติมวันหรือค่าที่ขาด | **(บริบทพื้นที่)** แสดงค่าอากาศที่สังเกตได้ ไม่ใช่การพยากรณ์สภาพอากาศของหน้าร้าน |
 | **`TrafficSensor` $\leftrightarrow$ `TrafficReading`** | **เชิงรหัส (ForeignKey `1:N`)** | `TrafficReading.sensor_id` + unique `(sensor, period_start)` | **1 ม.ค. – 31 ธ.ค. 2025** (`period_start = period_end - 1 ชม.` เวลาไทย `+07:00`) | เก็บปริมาณรถรายชั่วโมงแยกประเภท (`รถยนต์นั่ง`, `มอเตอร์ไซค์`, `รถใหญ่`) และความเร็วเฉลี่ย |
-| **`TrafficReading` $\leftrightarrow$ `PosTransaction`** *(ทำใน `integration`)* | **เชิงเวลา (Hourly / Daily)** | `TrafficReading.period_start` (`00:00–23:00` `+07:00`) เทียบชั่วโมงและวันของ `PosTransaction.txn_time` | ปี ค.ศ. 2025 | **(Insight เสริม)** เทียบชั่วโมงเร่งด่วนบน ถ.มิตรภาพ กับชั่วโมงพีคการซื้อสินค้าหน้าร้าน |
-| **`RealEstateListing` $\leftrightarrow$ `TrafficSensor`** *(ทำใน `integration`)* | **เชิงพื้นที่ (Spatial Proximity)** | Haversine เทียบพิกัดห้องเช่ากับ `TS34879`/`TS34960` บน ถ.มิตรภาพ (ห่างเพียง `0.55–2.42` กม.) | ปี ค.ศ. 2025 | **(Insight เสริม)** ประเมินปริมาณรถยนต์นั่งผ่านโซนทำเล (`59.1%` ของรถทั้งหมด ~11,868 คัน/วัน) เพื่อวางแผนที่จอดรถ |
+| **`TrafficReading` $\leftrightarrow$ `PosTransaction`** | **ไม่ join ใน Integration** | Traffic สรุปตามเวลาไทยจาก sensor ใกล้ทำเล; ไม่เทียบกับเวลาใบเสร็จ POS | — | ปริมาณรถเป็นบริบทจากจุดตรวจ ไม่ใช่ traffic หน้าร้านหรือความสัมพันธ์กับยอดขาย |
+| **`RealEstateListing` $\leftrightarrow$ `TrafficSensor` / `TrafficReading`** | **เชิงพื้นที่และเวลา** | เลือก sensor ภายใน 2 กม. ด้วย Haversine; ใช้ `sensor_id` ดึง readings แล้วแสดงจำนวนและช่วงวันที่ครอบคลุม พร้อมสรุปตามชั่วโมงของวัน (ไม่แสดง metric รายวันทีละแถว) | ช่วงที่มี readings จริง | **(บริบทพื้นที่)** แสดงจำนวน/ค่าเฉลี่ยจากจุดตรวจและระยะทาง; ไม่ใช่จำนวนคนหรือรถผ่านหน้าร้าน |
 | **`TelcoTower` $\leftrightarrow$ `TelcoFootfall`** | **เชิงรหัส (ForeignKey `1:N`)** | `TelcoFootfall.tower_id` + unique `(tower, hour_start)` | **1 ม.ค. – 31 ธ.ค. 2025** (แปลงจากไฟล์ UTC `.jsonl.gz` `2024-12-31..2025-12-31` เป็นเวลาไทย `+07:00`) | เก็บจำนวนผู้ใช้งานมือถือรายชั่วโมงต่อเสาสัญญาณ (`active_users` เป็น `NULL` เมื่อต่ำกว่า 20 คน) |
-| **`RealEstateListing` $\leftrightarrow$ `TelcoTower`** *(ทำใน `integration`)* | **เชิงพื้นที่ (Spatial Proximity)** | Haversine เทียบพิกัดห้องเช่ากับเสา `CT340067`, `CT340068`, `CT340069`, `CT340130` (ห่างเสาใกล้สุดเพียง `0.58–1.50` กม.) | ปี ค.ศ. 2025 | **(Insight เสริม)** วัดความหนาแน่นของผู้คนจริงในพื้นที่รายชั่วโมง (เสา `CT340068` สูงสุดเฉลี่ย `1,633.3` คน/ชม.) |
-| **`PosStore` $\leftrightarrow$ `RegistryEstablishment`** *(ทำใน `integration`)* | **เชิงรหัส (`registry_branch_no` = `branch_no`)** | `PosStore.registry_branch_no = RegistryEstablishment.branch_no` (`"00082"`, เลขทะเบียน `0345561000123`) | ข้อมูลทะเบียนปัจจุบัน | **(Insight เสริม)** ปลดล็อกพิกัดจริงของห้าง `S3401` (`EDA ไฮเปอร์ อุบลราชธานี 1` ถ.พหลโยธิน ต.แสนสุข `15.191959, 104.874347` ห่างห้องเช่า `0.76–2.62` กม.) |
-| **`RealEstateListing` $\leftrightarrow$ `RegistryEstablishment`** *(ทำใน `integration`)* | **เชิงพื้นที่ (Spatial Radius)** | Haversine $\le 2.0$ กม. พร้อมกรอง `status == "ยังดำเนินกิจการ"` (`is_active == True`) | พ.ศ. 2557–2568 | **(Insight เสริม)** สำรวจความหนาแน่นร้านค้า แม่เหล็กไฮเปอร์มาร์เก็ต (`TSIC 47111` 2 แห่ง) และคัดร้าน `เลิกกิจการ` 2 แห่งออกจากการนับคู่แข่ง |
-| **`RegistryHoliday` $\leftrightarrow$ `PosTransaction` / `Traffic` / `Telco`** *(ทำใน `integration`)* | **เชิงเวลา (Daily Calendar)** | `RegistryHoliday.holiday_date = DATE(timestamp +07:00)` โดย **ต้องยุบเป็นระดับวันก่อน Join** | **ปี ค.ศ. 2025** (`24` วันไม่ซ้ำ จาก `26` รายการ) | **(Insight เสริม)** เทียบยอดขาย/ปริมาณคนในวันหยุดราชการ (`22` วัน `national`+`substitute`) กับวันแคมเปญออนไลน์ (`11.11`, `12.12`) โดยไม่เกิดยอดเบิ้ลในวันสงกรานต์ (`13–14 เม.ย.`) |
-| **`Village` $\leftrightarrow$ `HospitalPatient`** *(ทำใน `integration`)* | **เชิงรหัส (`village_code`)** | `Village.village_code = HospitalPatient.village_code` พร้อมนับคนไม่ซ้ำด้วย `person_key` | ทะเบียนสะสม + ผู้ใช้บริการปี 2025 | **(Insight เสริม)** ดูสัดส่วนสิทธิข้าราชการ/ประกันสังคม และความชุกโรค NCDs (`I10` ความดัน, `E119` เบาหวาน) ต่อหมู่บ้านเพื่อคัดสรรสินค้าอาหารสุขภาพ (ตรงกับ `Village` 930 HN, ต่างจังหวัด 140 HN, หมู่บ้าน `34010702` ที่ถูกตัดจาก จปฐ. 19 HN) |
-| **`WeatherDaily` $\leftrightarrow$ `HospitalEncounter`** *(ทำใน `integration`)* | **เชิงเวลา (Daily)** | `WeatherDaily.obs_date = DATE(HospitalEncounter.start_time +07:00)` | **ปี ค.ศ. 2025** | **(Insight เสริม)** วิเคราะห์ความสัมพันธ์ระหว่างช่วงฝุ่น PM2.5 สูง/ฤดูฝน กับการมารับบริการโรคทางเดินหายใจ (`J069` 747 ครั้ง — อันดับ 1 หลังยุบรวม `J06.9`+`J069`) |
-| **`RealEstateListing` $\leftrightarrow$ `HospitalOrganization`** *(ทำใน `integration`)* | **เชิงพื้นที่ (Nearest)** | Haversine เทียบพิกัดห้องเช่ากับ รพ.ทั้ง 3 แห่ง (รพ.อุบลราชธานี `34028` ใกล้สุด `5.35–7.31` กม.) | ปัจจุบัน | **(Insight เสริม)** แสดงระยะเข้าถึงโรงพยาบาลหลักของจังหวัด (อยู่นอกรัศมี 2.0 กม. ทั้งหมด จึงใช้เป็นบริบทระดับหมู่บ้าน/จังหวัด) |
-| **`RealEstateListing` $\leftrightarrow$ `FireStation` / `FireIncident`** *(ทำใน `integration`)* | **เชิงพื้นที่ (Spatial Safety)** | Haversine เทียบพิกัดห้องเช่ากับสถานีดับเพลิง `FS3402` (`2.22–5.72` กม.) และเหตุเพลิงไหม้จริง (`is_duplicate_report == False`) | **ปี พ.ศ. 2568 (ค.ศ. 2025)** | **(Insight เสริม)** ประเมินความปลอดภัยอาคารและประกันภัยสต็อกสินค้านำเข้า (เหตุไฟไหม้ `บ้านเรือน` ทั้ง 6 ครั้งของจังหวัดเกิดในเขตเมือง $\le 2.0$ กม. รอบห้องเช่า เสียหายรวม 2.64 ล้านบาท = `69.5%` ของความเสียหายทั้งจังหวัด) |
-| **`FireIncident` $\leftrightarrow$ `WeatherDaily` / `HospitalEncounter`** *(ทำใน `integration`)* | **เชิงเวลา (Daily / Monthly)** | `DATE(FireIncident.reported_at +07:00)` เทียบกับ `WeatherDaily.obs_date` (`pm25_ugm3`) และ `HospitalEncounter` (`J069`) | **ปี ค.ศ. 2025** | **(Insight เสริม)** อธิบายต้นตอฝุ่นควันช่วง ก.พ.–เม.ย. (`79.5%` ของเหตุไฟไหม้เกิดจากการเผาในที่โล่ง สอดคล้องกับช่วงฝุ่น PM2.5 พุ่งสูงและยอดป่วยทางเดินหายใจ) |
+| **`RealEstateListing` $\leftrightarrow$ `TelcoTower` / `TelcoFootfall`** | **เชิงพื้นที่และเวลา** | เลือก tower ภายใน 2 กม. ด้วย Haversine; ใช้ `tower_id` ดึง readings แล้วแสดงจำนวนและช่วงวันที่ครอบคลุม พร้อมสรุปตามชั่วโมงของวัน (ไม่แสดง metric รายวันทีละแถว) | ช่วงที่มี readings จริง | **(บริบทพื้นที่)** `active_users = NULL` ยังคง unknown/ซ่อน; ไม่ใช่จำนวนคนเดินผ่านหรือผู้ซื้อหน้าร้าน |
+| **`PosStore` $\leftrightarrow$ `RegistryEstablishment`** | **เชิงรหัส (`registry_branch_no` = `branch_no`)** | เปรียบเทียบเลขสาขาเท่านั้น; ไม่ยืนยันด้วยเลขทะเบียนนิติบุคคลและอาจไม่ unique | ข้อมูลทะเบียนที่บันทึกไว้ | **(หลักฐานเสริม)** แสดงจำนวน branch-number matches พร้อมคำเตือน; ห้ามถือเป็นการยืนยันอัตลักษณ์สาขา |
+| **`RealEstateListing` $\leftrightarrow$ `RegistryEstablishment`** | **เชิงพื้นที่ (Spatial Radius)** | Haversine ภายใน 2 กม.; แยกสถานะกิจการและจัดหมวดจาก TSIC/คำอธิบายแบบ provisional | ใช้วันที่/สถานะตามทะเบียนที่บันทึกไว้ | **(หลักฐานเสริม)** แสดงกิจการใกล้เคียงและฐานการจำแนก; ต้องตรวจทาน mapping และทะเบียนอาจไม่ครอบคลุมกิจการนอกระบบ |
+| **`RegistryHoliday` $\leftrightarrow$ `PosTransaction`** | **เชิงเวลา (วันในเวลาไทย)** | เทียบ `holiday_date` กับวันที่ของ POS transaction หลังแปลงเป็น `Asia/Bangkok`; แยกวันหยุด/กิจกรรมจากวันอื่น | ปี ค.ศ. 2025 | **(หลักฐานเสริม)** สรุปจำนวนบิลตามวันหยุด/กิจกรรม; ไม่ join กับ Traffic หรือ Telco |
+| **`Village` $\leftrightarrow$ `HospitalPatient`** | **ไม่ใช้ใน Integration** | ไม่มีการโหลด/เชื่อม `patient_id`, `person_key`, `village_code` หรือ insurance data | — | ข้อมูลผู้ป่วยและสิทธิการรักษาอยู่นอกขอบเขตการวิเคราะห์ทำเล |
+| **`WeatherDaily` $\leftrightarrow$ `HospitalEncounter`** | **ไม่ใช้ใน Integration** | ไม่มีการโหลดหรือเชื่อม `HospitalEncounter` กับสภาพอากาศ | — | ไม่มีการวิเคราะห์โรคหรืออนุมานความสัมพันธ์ด้านสุขภาพในรายงานทำเล |
+| **`RealEstateListing` $\leftrightarrow$ `HospitalOrganization`** | **เชิงพื้นที่ (Nearest / Radius)** | คำนวณระยะถึงองค์กรที่ใกล้ที่สุด จำนวนองค์กรภายใน 2 กม. และจำนวนเตียงขององค์กรที่ใกล้ที่สุด | ข้อมูลสถานพยาบาลที่บันทึกไว้ | **(บริบทพื้นที่เท่านั้น)** ไม่ใช้ข้อมูลผู้ป่วยหรือ Encounter |
+| **`RealEstateListing` $\leftrightarrow$ `FireStation` / `FireIncident`** | **เชิงพื้นที่และเวลา** | แสดงสถานีดับเพลิงที่ใกล้ที่สุดและเหตุที่ไม่ซ้ำภายใน 2 กม.; ยุบรายงานซ้ำด้วย `cluster_primary_id` | วันเหตุแปลงเป็นเวลาไทย; ช่วงตาม records | **(บริบทความเสี่ยง)** ไม่ใช่การประเมินความปลอดภัยอาคารหรือการรับประกัน response time |
+| **`FireIncident` $\leftrightarrow$ `WeatherDaily` / `HospitalEncounter`** | **ไม่ join ใน Integration** | เหตุไฟไหม้และอากาศแสดงเป็นหลักฐานคนละชุด; `HospitalEncounter` ไม่ถูกโหลด | — | ไม่สรุปความสัมพันธ์เชิงเหตุและผลระหว่างไฟไหม้ อากาศ และสุขภาพ |
 
 ---
 
@@ -142,5 +137,6 @@ flowchart TB
    - ใช้ผลรวม `SUM(LaborWorker.sample_weight)` ของลูกจ้างที่ `monthly_salary >= 35000` ในบริษัทที่อยู่ในรัศมี $\le 2.0$ กม.
 3. **ป้องกันการนับซ้ำ:**
    - ต่อ 1 ห้องเช่า บริษัทแต่ละแห่ง (`company_id`) และหมู่บ้านแต่ละแห่ง (`village_code`) ต้องถูกนับเพียงครั้งเดียว (แต่บริษัทหรือหมู่บ้านเดียวกันสามารถอยู่ในรัศมี 2 กม. ของห้องเช่ามากกว่า 1 ห้องได้ หากห้องเช่าตั้งอยู่ใกล้กัน)
-4. **แยกตัวเลขคะแนนหลักออกจากข้อมูล POS อย่างชัดเจน:**
-   - สูตรจัดอันดับใช้เฉพาะ `พนักงานเป้าหมาย (ถ่วงน้ำหนัก) + ประชากรหมู่บ้านเป้าหมาย` ส่วนยอดซื้อ POS ของหมู่บ้านในรัศมีให้นำไปแสดงเป็นคอลัมน์/กราฟ Insight ประกอบการตัดสินใจเท่านั้น
+4. **แยก baseline ออกจากหลักฐานเชิงธุรกิจ:**
+   - ลำดับ baseline ใช้เฉพาะ `พนักงานเป้าหมาย (ถ่วงน้ำหนัก) + ประชากรหมู่บ้านเป้าหมาย`; หลักฐาน POS และ service อื่นแสดงแยก ไม่บวกเข้าคะแนน และไม่มีคะแนนรวมธุรกิจ
+   - POS transactions สรุปจากสาขาที่มีอยู่ในปี 2025; ไม่มีการเชื่อมใบเสร็จกับ SKU หรือสมาชิกแบบรายบุคคล จึงห้ามอ้างยอดขายรายหมวดหรือพยากรณ์ยอดร้านใหม่

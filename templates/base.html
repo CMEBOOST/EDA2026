@@ -20,12 +20,15 @@
 
 <body class="min-h-screen bg-gray-50 text-black font-sans leading-normal tracking-normal">
     <div class="flex min-h-screen">
-        <aside class="fixed top-0 left-0 z-30 w-64 h-full bg-gray-800 text-white p-4">
+        <aside id="primary-sidebar" aria-hidden="true" inert
+            class="fixed top-0 left-0 z-30 h-full w-64 -translate-x-full bg-gray-800 p-4 text-white transition-transform duration-200 ease-in-out lg:translate-x-0">
             <div class="px-3 py-2 bg-blue-300 rounded text-center">
                 <h1 class="text-xl text-black font-bold">EDA - 2026</h1>
             </div>
             <ul class="mt-4">
                 <li><a href="{% url 'realestate' %}" class="block rounded py-2 px-4 hover:bg-gray-700">โจทย์</a></li>
+                <li><a href="{% url 'integration' %}"
+                        class="block rounded py-2 px-4 hover:bg-gray-700">วิเคราะห์ทำเล</a></li>
                 {% comment %} เพิ่ม server ที่นี้เด้อ {% endcomment %}
                 <li><a href="{% url 'labor' %}"
                         class="block rounded py-2 px-4 hover:bg-gray-700">สำรวจนายจ้างและลูกจ้าง</a></li>
@@ -47,17 +50,80 @@
                         class="block rounded py-2 px-4 hover:bg-gray-700">อัคคีภัยและสถานีดับเพลิง</a></li>
             </ul>
         </aside>
-        {% comment %} เดี่ยวกลับมาเช็คเรื่อง z index นะเบบี๋ {% endcomment %}
-        <div class="flex flex-col flex-1">
-            <nav class="fixed top-0 left-64 right-0 z-20 h-16 bg-white shadow-md flex items-center px-4">
-                <h1 class="text-lg font-bold">Grop 4 / Ubon Ratchathani University</h1>
+        <button id="mobile-nav-backdrop" type="button" aria-label="ปิดเมนูนำทาง"
+            class="fixed inset-0 z-20 hidden bg-black/50 lg:hidden"></button>
+        <div class="flex min-w-0 flex-1 flex-col">
+            <nav class="fixed top-0 left-0 right-0 z-20 flex h-16 items-center gap-3 bg-white px-4 shadow-md lg:left-64">
+                <button id="mobile-nav-toggle" type="button" aria-controls="primary-sidebar" aria-expanded="false"
+                    aria-label="เปิดเมนูนำทาง"
+                    class="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-gray-700 hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700 lg:hidden">
+                    <svg aria-hidden="true" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                            d="M4 6h16M4 12h16M4 18h16" />
+                    </svg>
+                </button>
+                <h1 class="min-w-0 flex-1 truncate text-sm font-bold sm:text-lg">Grop 4 / Ubon Ratchathani University</h1>
             </nav>
-            <main class="relative z-0 p-8 ml-64 mt-16">
+            <main class="relative z-0 mt-16 min-w-0 p-4 sm:p-8 lg:ml-64">
                 {% block content %}
                 {% endblock %}
             </main>
         </div>
     </div>
+    <script>
+        document.addEventListener("DOMContentLoaded", function () {
+            const toggle = document.getElementById("mobile-nav-toggle");
+            const sidebar = document.getElementById("primary-sidebar");
+            const backdrop = document.getElementById("mobile-nav-backdrop");
+            if (!toggle || !sidebar || !backdrop) return;
+
+            const desktopLayout = window.matchMedia("(min-width: 1024px)");
+
+            function setNavigationOpen(isOpen, returnFocus = false) {
+                const open = desktopLayout.matches || isOpen;
+                sidebar.classList.toggle("-translate-x-full", !open);
+                sidebar.inert = !open;
+                sidebar.setAttribute("aria-hidden", String(!open));
+                toggle.setAttribute("aria-expanded", String(!desktopLayout.matches && open));
+                toggle.setAttribute(
+                    "aria-label",
+                    toggle.getAttribute("aria-expanded") === "true"
+                        ? "ปิดเมนูนำทาง"
+                        : "เปิดเมนูนำทาง"
+                );
+                backdrop.classList.toggle("hidden", desktopLayout.matches || !open);
+
+                if (returnFocus && !desktopLayout.matches) toggle.focus();
+                if (isOpen && !desktopLayout.matches) {
+                    sidebar.querySelector("a")?.focus();
+                }
+            }
+
+            setNavigationOpen(false);
+            toggle.addEventListener("click", function () {
+                setNavigationOpen(toggle.getAttribute("aria-expanded") !== "true");
+            });
+            backdrop.addEventListener("click", function () {
+                setNavigationOpen(false, true);
+            });
+            sidebar.querySelectorAll("a").forEach(function (link) {
+                link.addEventListener("click", function () {
+                    setNavigationOpen(false);
+                });
+            });
+            document.addEventListener("keydown", function (event) {
+                if (
+                    event.key === "Escape" &&
+                    toggle.getAttribute("aria-expanded") === "true"
+                ) {
+                    setNavigationOpen(false, true);
+                }
+            });
+            desktopLayout.addEventListener("change", function () {
+                setNavigationOpen(false);
+            });
+        });
+    </script>
 </body>
 
 </html>
