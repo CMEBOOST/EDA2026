@@ -903,7 +903,7 @@ class MarketEvidenceTests(SimpleTestCase):
         self.assertTrue(catalog_count.warning)
         self.assertFalse(any("sales_by_category" in metric.key for metric in evidence.demand))
 
-    def test_village_member_groups_below_ten_are_suppressed(self):
+    def test_pos_member_evidence_never_exposes_village_counts(self):
         from core.schemas import PosCustomerRecord, VillageRecord
 
         customers = [
@@ -913,7 +913,7 @@ class MarketEvidenceTests(SimpleTestCase):
                 birth_year=1990,
                 province_code="34",
                 signup_date="2025-01-01",
-                member_tier="regular",
+                member_tier="small-tier",
                 monthly_income=30000,
                 village_code="34010401",
             )
@@ -925,7 +925,7 @@ class MarketEvidenceTests(SimpleTestCase):
                 birth_year=1990,
                 province_code="34",
                 signup_date="2025-01-01",
-                member_tier="regular",
+                member_tier="large-tier",
                 monthly_income=30000,
                 village_code="34010402",
             )
@@ -953,15 +953,21 @@ class MarketEvidenceTests(SimpleTestCase):
             self._snapshot(customers=customers, villages=villages)
         )["listing-1"]
 
+        self.assertFalse(
+            any(
+                metric.key.startswith("pos_members_village:")
+                for metric in evidence.demand
+            )
+        )
         self.assertEqual(
-            self._metric(evidence, "pos_members_village:34010402").value,
+            self._metric(evidence, "pos_members_tier:large-tier").value,
             10,
         )
         suppressed = self._metric(evidence, "pos_member_groups_suppressed")
         self.assertIsNone(suppressed.value)
         self.assertTrue(suppressed.suppressed)
         self.assertNotIn(
-            "pos_members_village:34010401",
+            "pos_members_tier:small-tier",
             [metric.key for metric in evidence.demand],
         )
 
@@ -1146,13 +1152,27 @@ class LocationContextTests(SimpleTestCase):
 
         evidence = self._build(snapshot)["listing-1"]
 
-        self.assertEqual(
-            self._metric(evidence, "traffic_readings_date:2025-12-31").value,
-            1,
+        traffic_coverage = self._metric(
+            evidence,
+            "traffic_readings_within_2km",
         )
-        self.assertEqual(
-            self._metric(evidence, "traffic_readings_date:2026-01-01").value,
-            1,
+        telco_coverage = self._metric(
+            evidence,
+            "telco_readings_within_2km",
+        )
+        self.assertEqual(traffic_coverage.value, 2)
+        self.assertEqual(traffic_coverage.period_start, date(2025, 12, 31))
+        self.assertEqual(traffic_coverage.period_end, date(2026, 1, 1))
+        self.assertEqual(telco_coverage.value, 2)
+        self.assertEqual(telco_coverage.period_start, date(2025, 12, 31))
+        self.assertEqual(telco_coverage.period_end, date(2026, 1, 1))
+        self.assertFalse(
+            any(
+                metric.key.startswith(
+                    ("traffic_readings_date:", "telco_readings_date:")
+                )
+                for metric in evidence.access
+            )
         )
         self.assertEqual(
             self._metric(evidence, "traffic_average_vehicles_hour:23").value,
@@ -1341,7 +1361,7 @@ class IntegrationViewTests(SimpleTestCase):
             longitude=104.0,
         )
 
-    def _snapshot(self, listings=None, source_status=None):
+    def _snapshot(self, listings=None, source_status=None, **source_data):
         from apps.integration.schemas import IntegrationSnapshot, SourceStatus
 
         listings = listings or [
@@ -1373,6 +1393,7 @@ class IntegrationViewTests(SimpleTestCase):
         return IntegrationSnapshot(
             listings=listings,
             source_status=source_status,
+            **source_data,
         )
 
     def test_view_renders_separate_tracks_for_all_seven_listings(self):
@@ -1447,3 +1468,88 @@ class IntegrationViewTests(SimpleTestCase):
         )
         self.assertContains(response, "ไม่ทราบ")
         self.assertContains(response, "Village quality metadata is unavailable.")
+
+    def test_page_bounds_daily_context_html_size(self):
+        from datetime import timedelta
+
+        from core.schemas import (
+            TelcoFootfallRecord,
+            TelcoTowerRecord,
+            TrafficReadingRecord,
+            TrafficSensorRecord,
+        )
+
+        sensor = TrafficSensorRecord(
+            sensor_id="sensor-1",
+            road_name_th="Test road",
+            road_class="urban",
+            direction_th="north",
+            province_name_th="อุบลราชธานี",
+            lanes=2,
+            sensor_type="loop",
+            installed_date=date(2020, 1, 1),
+            latitude=15.0,
+            longitude=104.0,
+        )
+        tower = TelcoTowerRecord(
+            tower_id="CT3401",
+            province_code="34",
+            operator="Test operator",
+            technology="5G",
+            latitude=15.0,
+            longitude=104.0,
+            installed_date=date(2020, 1, 1),
+        )
+        readings = [
+            datetime(2025, 1, 1, 3, tzinfo=timezone.utc)
+            + timedelta(days=index)
+            for index in range(365)
+        ]
+        snapshot = self._snapshot(
+            traffic_sensors=[sensor],
+            traffic_readings=[
+                TrafficReadingRecord(
+                    sensor_id=sensor.sensor_id,
+                    period_start=timestamp,
+                    period_end=timestamp + timedelta(hours=1),
+                    car_count=2,
+                    motorcycle_count=1,
+                    heavy_vehicle_count=0,
+                    avg_speed_kmh=30,
+                )
+                for timestamp in readings
+            ],
+            telco_towers=[tower],
+            telco_readings=[
+                TelcoFootfallRecord(
+                    tower_id=tower.tower_id,
+                    hour_start=timestamp,
+                    active_users=20,
+                )
+                for timestamp in readings
+            ],
+        )
+
+        with patch(
+            "apps.integration.views.load_snapshot",
+            return_value=snapshot,
+        ):
+            response = self.client.get("/integration/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertLess(len(response.content), 1_000_000)
+        evidence = response.context["report"].business_evidence[0]
+        traffic_coverage = next(
+            metric
+            for metric in evidence.access
+            if metric.key == "traffic_readings_within_2km"
+        )
+        telco_coverage = next(
+            metric
+            for metric in evidence.access
+            if metric.key == "telco_readings_within_2km"
+        )
+        self.assertEqual(traffic_coverage.period_start, date(2025, 1, 1))
+        self.assertEqual(traffic_coverage.period_end, date(2025, 12, 31))
+        self.assertEqual(telco_coverage.period_start, date(2025, 1, 1))
+        self.assertEqual(telco_coverage.period_end, date(2025, 12, 31))

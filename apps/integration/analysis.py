@@ -263,27 +263,7 @@ def _local_transaction_time(transaction: PosTransactionRecord) -> datetime:
     return timestamp.astimezone(THAILAND_TIMEZONE)
 
 
-def _village_codes_near_listing(
-    listing: RealEstateListingRecord,
-    villages: list[VillageRecord],
-) -> set[str]:
-    return {
-        village.village_code
-        for village in villages
-        if haversine_km(
-            listing.latitude,
-            listing.longitude,
-            village.latitude,
-            village.longitude,
-        )
-        <= BUSINESS_EVIDENCE_RADIUS_KM
-    }
-
-
-def _pos_demand_metrics(
-    listing: RealEstateListingRecord,
-    snapshot: IntegrationSnapshot,
-) -> list[MetricEvidence]:
+def _pos_demand_metrics(snapshot: IntegrationSnapshot) -> list[MetricEvidence]:
     metrics = []
     period_warning = f"{POS_PROXY_WARNING} {NO_SKU_SALES_WARNING}"
     stores = snapshot.pos_stores
@@ -460,7 +440,7 @@ def _pos_demand_metrics(
             )
         )
 
-    metrics.extend(_pos_member_metrics(listing, customers, snapshot.villages))
+    metrics.extend(_pos_member_metrics(customers))
     return metrics
 
 
@@ -554,9 +534,7 @@ def _add_pos_time_breakdowns(
 
 
 def _pos_member_metrics(
-    listing: RealEstateListingRecord,
     customers: list[PosCustomerRecord],
-    villages: list[VillageRecord],
 ) -> list[MetricEvidence]:
     if not customers:
         return [
@@ -581,28 +559,6 @@ def _pos_member_metrics(
             _metric(
                 f"pos_members_tier:{tier}",
                 f"จำนวนสมาชิก POS ระดับ {tier}",
-                count,
-                "สมาชิก",
-                ["pos"],
-                is_proxy=True,
-                warning=POS_PROXY_WARNING,
-            )
-        )
-
-    nearby_villages = _village_codes_near_listing(listing, villages)
-    village_counts = Counter(
-        customer.village_code
-        for customer in customers
-        if customer.village_code in nearby_villages
-    )
-    for village_code, count in sorted(village_counts.items()):
-        if count < 10:
-            suppressed_groups = True
-            continue
-        metrics.append(
-            _metric(
-                f"pos_members_village:{village_code}",
-                f"จำนวนสมาชิก POS จากหมู่บ้าน {village_code}",
                 count,
                 "สมาชิก",
                 ["pos"],
@@ -856,7 +812,7 @@ def build_market_evidence(
         competition, classifications = _competition_metrics(listing, snapshot)
         evidence_by_listing[listing.listing_id] = CandidateBusinessEvidence(
             listing_id=listing.listing_id,
-            demand=_pos_demand_metrics(listing, snapshot),
+            demand=_pos_demand_metrics(snapshot),
             competition=competition,
             premises=_premises_metrics(listing),
             business_classifications=classifications,
@@ -998,22 +954,6 @@ def _traffic_context(
             is_proxy=True,
             warning=LOCATION_CONTEXT_WARNING,
         )
-    )
-
-    readings_by_date = Counter(local_time.date() for _, local_time in timed_readings)
-    metrics.extend(
-        _metric(
-            f"traffic_readings_date:{local_date.isoformat()}",
-            f"ข้อมูลจราจรวันที่ {local_date.isoformat()} (เวลาไทย)",
-            count,
-            "reading",
-            ["traffic"],
-            local_date,
-            local_date,
-            is_proxy=True,
-            warning=LOCATION_CONTEXT_WARNING,
-        )
-        for local_date, count in sorted(readings_by_date.items())
     )
 
     total_vehicles_by_hour = defaultdict(list)
@@ -1194,22 +1134,6 @@ def _telco_context(
             warning=LOCATION_CONTEXT_WARNING,
         )
     )
-    readings_by_date = Counter(local_time.date() for _, local_time in timed_readings)
-    metrics.extend(
-        _metric(
-            f"telco_readings_date:{local_date.isoformat()}",
-            f"ข้อมูลกิจกรรมจากเสาวันที่ {local_date.isoformat()} (เวลาไทย)",
-            count,
-            "reading",
-            ["telco"],
-            local_date,
-            local_date,
-            is_proxy=True,
-            warning=LOCATION_CONTEXT_WARNING,
-        )
-        for local_date, count in sorted(readings_by_date.items())
-    )
-
     values_by_hour = defaultdict(list)
     observed_hours = set()
     unknown_readings = 0
