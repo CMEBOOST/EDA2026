@@ -1027,3 +1027,294 @@ class MarketEvidenceTests(SimpleTestCase):
             self._metric(evidence["listing-b"], "listing_parking_slots").value,
             4,
         )
+
+
+class LocationContextTests(SimpleTestCase):
+    def _listing(self):
+        from core.schemas import RealEstateListingRecord
+
+        return RealEstateListingRecord(
+            listing_id="listing-1",
+            title="Test listing",
+            rent_baht=25000,
+            area_sqm=100,
+            address="Test address",
+            latitude=15.0,
+            longitude=104.0,
+        )
+
+    def _snapshot(self, **data):
+        from apps.integration.schemas import IntegrationSnapshot, SourceStatus
+
+        services = {
+            "traffic": ("traffic_sensors", "traffic_readings"),
+            "telco": ("telco_towers", "telco_readings"),
+            "weather": ("weather_stations", "weather_daily"),
+            "fire": ("fire_stations", "fire_incidents"),
+            "hospital": ("hospital_organizations",),
+        }
+        source_status = []
+        for service, fields in services.items():
+            count = sum(len(data.get(field, [])) for field in fields)
+            source_status.append(
+                SourceStatus(
+                    service=service,
+                    status="available" if count else "unavailable",
+                    record_count=count,
+                )
+            )
+        return IntegrationSnapshot(
+            listings=[self._listing()],
+            source_status=source_status,
+            **data,
+        )
+
+    def _metric(self, evidence, key):
+        metrics = evidence.access + evidence.operating_context + evidence.risk
+        return next(metric for metric in metrics if metric.key == key)
+
+    def _build(self, snapshot):
+        from apps.integration.analysis import build_location_context
+
+        return build_location_context(snapshot)
+
+    def test_hourly_readings_use_thailand_local_date_and_hour(self):
+        from core.schemas import (
+            TelcoFootfallRecord,
+            TelcoTowerRecord,
+            TrafficReadingRecord,
+            TrafficSensorRecord,
+        )
+
+        sensor = TrafficSensorRecord(
+            sensor_id="sensor-1",
+            road_name_th="Test road",
+            road_class="urban",
+            direction_th="north",
+            province_name_th="อุบลราชธานี",
+            lanes=2,
+            sensor_type="loop",
+            installed_date=date(2020, 1, 1),
+            latitude=15.0,
+            longitude=104.0,
+        )
+        tower = TelcoTowerRecord(
+            tower_id="CT3401",
+            province_code="34",
+            operator="Test operator",
+            technology="5G",
+            latitude=15.0,
+            longitude=104.0,
+            installed_date=date(2020, 1, 1),
+        )
+        utc_readings = [
+            datetime(2025, 12, 31, 16, tzinfo=timezone.utc),
+            datetime(2025, 12, 31, 17, tzinfo=timezone.utc),
+        ]
+        snapshot = self._snapshot(
+            traffic_sensors=[sensor],
+            traffic_readings=[
+                TrafficReadingRecord(
+                    sensor_id="sensor-1",
+                    period_start=timestamp,
+                    period_end=timestamp.replace(
+                        hour=timestamp.hour + 1
+                    ),
+                    car_count=2,
+                    motorcycle_count=1,
+                    heavy_vehicle_count=0,
+                    avg_speed_kmh=30,
+                )
+                for timestamp in utc_readings
+            ],
+            telco_towers=[tower],
+            telco_readings=[
+                TelcoFootfallRecord(
+                    tower_id="CT3401",
+                    hour_start=timestamp,
+                    active_users=20,
+                )
+                for timestamp in utc_readings
+            ],
+        )
+
+        evidence = self._build(snapshot)["listing-1"]
+
+        self.assertEqual(
+            self._metric(evidence, "traffic_readings_date:2025-12-31").value,
+            1,
+        )
+        self.assertEqual(
+            self._metric(evidence, "traffic_readings_date:2026-01-01").value,
+            1,
+        )
+        self.assertEqual(
+            self._metric(evidence, "traffic_average_vehicles_hour:23").value,
+            3,
+        )
+        self.assertEqual(
+            self._metric(evidence, "traffic_average_vehicles_hour:00").value,
+            3,
+        )
+        self.assertEqual(
+            self._metric(evidence, "telco_average_active_users_hour:00").value,
+            20,
+        )
+
+    def test_telco_null_is_reported_as_unknown_not_zero(self):
+        from core.schemas import TelcoFootfallRecord, TelcoTowerRecord
+
+        tower = TelcoTowerRecord(
+            tower_id="CT3401",
+            province_code="34",
+            operator="Test operator",
+            technology="5G",
+            latitude=15.0,
+            longitude=104.0,
+            installed_date=date(2020, 1, 1),
+        )
+        snapshot = self._snapshot(
+            telco_towers=[tower],
+            telco_readings=[
+                TelcoFootfallRecord(
+                    tower_id="CT3401",
+                    hour_start=datetime(2025, 1, 1, tzinfo=timezone.utc),
+                    active_users=None,
+                )
+            ],
+        )
+
+        evidence = self._build(snapshot)["listing-1"]
+        unknown = self._metric(evidence, "telco_unknown_readings")
+
+        self.assertEqual(unknown.value, 1)
+        hourly = self._metric(evidence, "telco_average_active_users_hour:07")
+        self.assertIsNone(hourly.value)
+        self.assertTrue(hourly.suppressed)
+
+    def test_weather_uses_nearest_station_and_keeps_unobserved_dates_missing(self):
+        from core.schemas import WeatherDailyRecord, WeatherStationRecord
+
+        nearest = WeatherStationRecord(
+            station_id="nearest",
+            station_name="Nearest station",
+            province_name_th="อุบลราชธานี",
+            district_th="Test district",
+            latitude=15.0,
+            longitude=104.0,
+            opened_date=date(2020, 1, 1),
+            has_pm25_sensor=True,
+        )
+        farther = nearest.model_copy(
+            update={
+                "station_id": "farther",
+                "station_name": "Farther station",
+                "latitude": 15.2,
+            }
+        )
+        snapshot = self._snapshot(
+            weather_stations=[nearest, farther],
+            weather_daily=[
+                WeatherDailyRecord(
+                    station_id="nearest",
+                    obs_date=date(2025, 1, 2),
+                    temp_max_c=10,
+                    temp_min_c=5,
+                    rainfall_mm=None,
+                    pm25_ugm3=None,
+                ),
+                WeatherDailyRecord(
+                    station_id="farther",
+                    obs_date=date(2025, 1, 2),
+                    temp_max_c=100,
+                ),
+            ],
+        )
+
+        evidence = self._build(snapshot)["listing-1"]
+
+        self.assertEqual(
+            self._metric(evidence, "weather_nearest_station_id").value,
+            "nearest",
+        )
+        self.assertEqual(
+            self._metric(evidence, "weather_average_temp_max_c").value,
+            10,
+        )
+        self.assertEqual(
+            self._metric(evidence, "weather_observed_days").value,
+            1,
+        )
+        self.assertFalse(
+            any(metric.key == "weather_day:2025-01-01" for metric in evidence.operating_context)
+        )
+
+    def test_fire_duplicate_reports_count_as_one_event(self):
+        from core.schemas import FireIncidentRecord
+
+        primary = FireIncidentRecord(
+            incident_id=100,
+            reported_at=datetime(2025, 1, 1, tzinfo=timezone.utc),
+            report_channel="phone",
+            latitude=15.0,
+            longitude=104.0,
+            province_name_th="อุบลราชธานี",
+            incident_type="building",
+            cause="unknown",
+            station_id="FS3401",
+            response_minutes=5,
+            duration_minutes=10,
+            injuries=0,
+            deaths=0,
+            damage_baht=0,
+            cluster_primary_id=100,
+        )
+        duplicate = primary.model_copy(
+            update={
+                "incident_id": 101,
+                "cluster_primary_id": 100,
+                "is_duplicate_report": True,
+            }
+        )
+        evidence = self._build(
+            self._snapshot(fire_incidents=[primary, duplicate])
+        )["listing-1"]
+
+        metric = self._metric(evidence, "fire_unique_events_within_2km")
+
+        self.assertEqual(metric.value, 1)
+        self.assertTrue(metric.is_proxy)
+
+    def test_hospital_context_uses_organizations_only(self):
+        from core.schemas import HospitalOrganizationRecord
+
+        hospital = HospitalOrganizationRecord(
+            hospital_code="34001",
+            province_code="34",
+            name="Test hospital",
+            hospital_type="hospital",
+            province="อุบลราชธานี",
+            latitude=15.0,
+            longitude=104.0,
+            beds=10,
+        )
+        evidence = self._build(
+            self._snapshot(hospital_organizations=[hospital])
+        )["listing-1"]
+
+        self.assertEqual(
+            self._metric(evidence, "hospital_organizations_within_2km").value,
+            1,
+        )
+        self.assertEqual(
+            self._metric(evidence, "hospital_nearest_beds").value,
+            10,
+        )
+        self.assertFalse(
+            any(
+                "patient" in metric.key or "encounter" in metric.key
+                for metric in (
+                    evidence.access + evidence.operating_context + evidence.risk
+                )
+            )
+        )

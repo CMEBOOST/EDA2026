@@ -1,17 +1,26 @@
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import date, datetime
 import math
 from zoneinfo import ZoneInfo
 
 from core.schemas import (
     Company,
+    FireIncidentRecord,
+    FireStationRecord,
+    HospitalOrganizationRecord,
     PosCustomerRecord,
     PosProductRecord,
     PosTransactionRecord,
     RealEstateListingRecord,
     RegistryEstablishmentRecord,
     RegistryHolidayRecord,
+    TelcoFootfallRecord,
+    TelcoTowerRecord,
+    TrafficReadingRecord,
+    TrafficSensorRecord,
     VillageRecord,
+    WeatherDailyRecord,
+    WeatherStationRecord,
 )
 from .schemas import (
     BaselineMatch,
@@ -853,3 +862,745 @@ def build_market_evidence(
             business_classifications=classifications,
         )
     return evidence_by_listing
+
+
+LOCATION_CONTEXT_WARNING = (
+    "Historical spatial context or proxy only; it is not a storefront footfall "
+    "measure, sales forecast, or causal estimate."
+)
+WEATHER_MISSING_WARNING = (
+    "Only observed daily records from the nearest station are summarized; "
+    "missing dates and measurements are not filled."
+)
+HOSPITAL_PRIVACY_WARNING = (
+    "Organization-level facility context only; patient and encounter data are excluded."
+)
+
+
+def _local_timestamp(timestamp: datetime, source_id: str) -> datetime:
+    if timestamp.tzinfo is None or timestamp.utcoffset() is None:
+        raise ValueError(f"{source_id} has a timezone-naive timestamp.")
+    return timestamp.astimezone(THAILAND_TIMEZONE)
+
+
+def _local_date_range(
+    local_dates: list[date],
+) -> tuple[date | None, date | None]:
+    if not local_dates:
+        return None, None
+    return min(local_dates), max(local_dates)
+
+
+def _nearby_traffic_sensors(
+    listing: RealEstateListingRecord,
+    sensors: list[TrafficSensorRecord],
+) -> list[tuple[TrafficSensorRecord, float]]:
+    nearby = []
+    for sensor in sensors:
+        distance = haversine_km(
+            listing.latitude,
+            listing.longitude,
+            sensor.latitude,
+            sensor.longitude,
+        )
+        if distance <= BUSINESS_EVIDENCE_RADIUS_KM:
+            nearby.append((sensor, distance))
+    return nearby
+
+
+def _traffic_context(
+    listing: RealEstateListingRecord,
+    snapshot: IntegrationSnapshot,
+) -> list[MetricEvidence]:
+    metrics = []
+    nearby = _nearby_traffic_sensors(listing, snapshot.traffic_sensors)
+    if snapshot.traffic_sensors:
+        metrics.append(
+            _metric(
+                "traffic_sensors_within_2km",
+                "จุดตรวจจราจรภายใน 2 กม.",
+                len(nearby),
+                "จุด",
+                ["traffic"],
+                is_proxy=True,
+                warning=LOCATION_CONTEXT_WARNING,
+            )
+        )
+    else:
+        metrics.append(
+            _metric(
+                "traffic_sensors_within_2km",
+                "จุดตรวจจราจรภายใน 2 กม.",
+                None,
+                "จุด",
+                ["traffic"],
+                is_proxy=True,
+                warning="No traffic sensor records are available.",
+            )
+        )
+
+    for sensor, distance in nearby:
+        metrics.append(
+            _metric(
+                f"traffic_sensor_distance_km:{sensor.sensor_id}",
+                f"ระยะถึงจุดตรวจจราจร {sensor.sensor_id}",
+                distance,
+                "กม.",
+                ["traffic"],
+                is_proxy=True,
+                warning=LOCATION_CONTEXT_WARNING,
+            )
+        )
+
+    nearby_ids = {sensor.sensor_id for sensor, _ in nearby}
+    readings = [
+        reading
+        for reading in snapshot.traffic_readings
+        if reading.sensor_id in nearby_ids
+    ]
+    if not nearby:
+        return metrics
+    if not readings:
+        metrics.append(
+            _metric(
+                "traffic_readings_within_2km",
+                "จำนวนข้อมูลจราจรจากจุดตรวจภายใน 2 กม.",
+                None,
+                "reading",
+                ["traffic"],
+                is_proxy=True,
+                warning="No traffic readings are available for nearby sensors.",
+            )
+        )
+        return metrics
+
+    timed_readings = [
+        (
+            reading,
+            _local_timestamp(
+                reading.period_start,
+                f"Traffic reading {reading.sensor_id}",
+            ),
+        )
+        for reading in readings
+    ]
+    local_dates = [local_time.date() for _, local_time in timed_readings]
+    period_start, period_end = _local_date_range(local_dates)
+    metrics.append(
+        _metric(
+            "traffic_readings_within_2km",
+            "จำนวนข้อมูลจราจรจากจุดตรวจภายใน 2 กม.",
+            len(readings),
+            "reading",
+            ["traffic"],
+            period_start,
+            period_end,
+            is_proxy=True,
+            warning=LOCATION_CONTEXT_WARNING,
+        )
+    )
+
+    readings_by_date = Counter(local_time.date() for _, local_time in timed_readings)
+    metrics.extend(
+        _metric(
+            f"traffic_readings_date:{local_date.isoformat()}",
+            f"ข้อมูลจราจรวันที่ {local_date.isoformat()} (เวลาไทย)",
+            count,
+            "reading",
+            ["traffic"],
+            local_date,
+            local_date,
+            is_proxy=True,
+            warning=LOCATION_CONTEXT_WARNING,
+        )
+        for local_date, count in sorted(readings_by_date.items())
+    )
+
+    total_vehicles_by_hour = defaultdict(list)
+    speed_by_hour = defaultdict(list)
+    unknown_vehicle_readings = 0
+    for reading, local_time in timed_readings:
+        total_vehicles = reading.total_vehicles
+        if total_vehicles is None:
+            unknown_vehicle_readings += 1
+        else:
+            total_vehicles_by_hour[local_time.hour].append(total_vehicles)
+        if reading.avg_speed_kmh is not None:
+            speed_by_hour[local_time.hour].append(reading.avg_speed_kmh)
+
+    observed_hours = sorted(
+        {local_time.hour for _, local_time in timed_readings}
+    )
+    for hour in observed_hours:
+        vehicle_values = total_vehicles_by_hour[hour]
+        speed_values = speed_by_hour[hour]
+        metrics.append(
+            _metric(
+                f"traffic_average_vehicles_hour:{hour:02d}",
+                f"ปริมาณรถเฉลี่ยช่วง {hour:02d}:00 (เวลาไทย)",
+                (
+                    sum(vehicle_values) / len(vehicle_values)
+                    if vehicle_values
+                    else None
+                ),
+                "คัน/reading",
+                ["traffic"],
+                period_start,
+                period_end,
+                is_proxy=True,
+                warning=(
+                    LOCATION_CONTEXT_WARNING
+                    if vehicle_values
+                    else "Traffic count fields are missing for this hour."
+                ),
+            )
+        )
+        if speed_values:
+            metrics.append(
+                _metric(
+                    f"traffic_average_speed_hour:{hour:02d}",
+                    f"ความเร็วเฉลี่ยช่วง {hour:02d}:00 (เวลาไทย)",
+                    sum(speed_values) / len(speed_values),
+                    "กม./ชม.",
+                    ["traffic"],
+                    period_start,
+                    period_end,
+                    is_proxy=True,
+                    warning=LOCATION_CONTEXT_WARNING,
+                )
+            )
+    if unknown_vehicle_readings:
+        metrics.append(
+            _metric(
+                "traffic_unknown_count_readings",
+                "จำนวน reading ที่ปริมาณรถไม่ครบ",
+                unknown_vehicle_readings,
+                "reading",
+                ["traffic"],
+                period_start,
+                period_end,
+                is_proxy=True,
+                warning="Missing traffic count values remain unknown.",
+            )
+        )
+    return metrics
+
+
+def _nearby_telco_towers(
+    listing: RealEstateListingRecord,
+    towers: list[TelcoTowerRecord],
+) -> list[tuple[TelcoTowerRecord, float]]:
+    nearby = []
+    for tower in towers:
+        distance = haversine_km(
+            listing.latitude,
+            listing.longitude,
+            tower.latitude,
+            tower.longitude,
+        )
+        if distance <= BUSINESS_EVIDENCE_RADIUS_KM:
+            nearby.append((tower, distance))
+    return nearby
+
+
+def _telco_context(
+    listing: RealEstateListingRecord,
+    snapshot: IntegrationSnapshot,
+) -> list[MetricEvidence]:
+    metrics = []
+    nearby = _nearby_telco_towers(listing, snapshot.telco_towers)
+    if snapshot.telco_towers:
+        metrics.append(
+            _metric(
+                "telco_towers_within_2km",
+                "เสาสัญญาณภายใน 2 กม.",
+                len(nearby),
+                "เสา",
+                ["telco"],
+                is_proxy=True,
+                warning=LOCATION_CONTEXT_WARNING,
+            )
+        )
+    else:
+        metrics.append(
+            _metric(
+                "telco_towers_within_2km",
+                "เสาสัญญาณภายใน 2 กม.",
+                None,
+                "เสา",
+                ["telco"],
+                is_proxy=True,
+                warning="No telco tower records are available.",
+            )
+        )
+
+    for tower, distance in nearby:
+        metrics.append(
+            _metric(
+                f"telco_tower_distance_km:{tower.tower_id}",
+                f"ระยะถึงเสาสัญญาณ {tower.tower_id}",
+                distance,
+                "กม.",
+                ["telco"],
+                is_proxy=True,
+                warning=LOCATION_CONTEXT_WARNING,
+            )
+        )
+
+    nearby_ids = {tower.tower_id for tower, _ in nearby}
+    readings = [
+        reading
+        for reading in snapshot.telco_readings
+        if reading.tower_id in nearby_ids
+    ]
+    if not nearby:
+        return metrics
+    if not readings:
+        metrics.append(
+            _metric(
+                "telco_readings_within_2km",
+                "จำนวนข้อมูลกิจกรรมจากเสาภายใน 2 กม.",
+                None,
+                "reading",
+                ["telco"],
+                is_proxy=True,
+                warning="No telco readings are available for nearby towers.",
+            )
+        )
+        return metrics
+
+    timed_readings = [
+        (
+            reading,
+            _local_timestamp(
+                reading.hour_start,
+                f"Telco reading {reading.tower_id}",
+            ),
+        )
+        for reading in readings
+    ]
+    local_dates = [local_time.date() for _, local_time in timed_readings]
+    period_start, period_end = _local_date_range(local_dates)
+    metrics.append(
+        _metric(
+            "telco_readings_within_2km",
+            "จำนวนข้อมูลกิจกรรมจากเสาภายใน 2 กม.",
+            len(readings),
+            "reading",
+            ["telco"],
+            period_start,
+            period_end,
+            is_proxy=True,
+            warning=LOCATION_CONTEXT_WARNING,
+        )
+    )
+    readings_by_date = Counter(local_time.date() for _, local_time in timed_readings)
+    metrics.extend(
+        _metric(
+            f"telco_readings_date:{local_date.isoformat()}",
+            f"ข้อมูลกิจกรรมจากเสาวันที่ {local_date.isoformat()} (เวลาไทย)",
+            count,
+            "reading",
+            ["telco"],
+            local_date,
+            local_date,
+            is_proxy=True,
+            warning=LOCATION_CONTEXT_WARNING,
+        )
+        for local_date, count in sorted(readings_by_date.items())
+    )
+
+    values_by_hour = defaultdict(list)
+    observed_hours = set()
+    unknown_readings = 0
+    for reading, local_time in timed_readings:
+        observed_hours.add(local_time.hour)
+        if reading.active_users is None:
+            unknown_readings += 1
+        else:
+            values_by_hour[local_time.hour].append(reading.active_users)
+
+    for hour in sorted(observed_hours):
+        values = values_by_hour[hour]
+        metrics.append(
+            _metric(
+                f"telco_average_active_users_hour:{hour:02d}",
+                f"ผู้ใช้งานเฉลี่ยช่วง {hour:02d}:00 (เวลาไทย)",
+                sum(values) / len(values) if values else None,
+                "ผู้ใช้/reading",
+                ["telco"],
+                period_start,
+                period_end,
+                is_proxy=True,
+                suppressed=not values,
+                warning=(
+                    LOCATION_CONTEXT_WARNING
+                    if values
+                    else "Telco value is null/suppressed and remains unknown, not zero."
+                ),
+            )
+        )
+    if unknown_readings:
+        metrics.append(
+            _metric(
+                "telco_unknown_readings",
+                "จำนวน reading ของ Telco ที่ไม่ทราบค่า",
+                unknown_readings,
+                "reading",
+                ["telco"],
+                period_start,
+                period_end,
+                is_proxy=True,
+                warning="Null readings remain unknown; they are not converted to zero.",
+            )
+        )
+    return metrics
+
+
+def _weather_context(
+    listing: RealEstateListingRecord,
+    snapshot: IntegrationSnapshot,
+) -> list[MetricEvidence]:
+    if not snapshot.weather_stations:
+        return [
+            _metric(
+                "weather_nearest_station_id",
+                "สถานีอากาศที่ใกล้ที่สุด",
+                None,
+                None,
+                ["weather"],
+                is_proxy=True,
+                warning="No weather station records are available.",
+            ),
+            _metric(
+                "weather_observed_days",
+                "จำนวนวันที่มีข้อมูลจากสถานีอากาศที่ใกล้ที่สุด",
+                None,
+                "วัน",
+                ["weather"],
+                is_proxy=True,
+                warning="No weather station records are available.",
+            ),
+        ]
+
+    nearest_station, distance = min(
+        (
+            (
+                station,
+                haversine_km(
+                    listing.latitude,
+                    listing.longitude,
+                    station.latitude,
+                    station.longitude,
+                ),
+            )
+            for station in snapshot.weather_stations
+        ),
+        key=lambda item: (item[1], item[0].station_id),
+    )
+    readings = [
+        reading
+        for reading in snapshot.weather_daily
+        if reading.station_id == nearest_station.station_id
+    ]
+    metrics = [
+        _metric(
+            "weather_nearest_station_id",
+            "สถานีอากาศที่ใกล้ที่สุด",
+            nearest_station.station_id,
+            None,
+            ["weather"],
+            is_proxy=True,
+            warning=WEATHER_MISSING_WARNING,
+        ),
+        _metric(
+            "weather_nearest_station_distance_km",
+            f"ระยะถึงสถานีอากาศ {nearest_station.station_id}",
+            distance,
+            "กม.",
+            ["weather"],
+            is_proxy=True,
+            warning=LOCATION_CONTEXT_WARNING,
+        ),
+        _metric(
+            "weather_observed_days",
+            "จำนวนวันที่มีข้อมูลจากสถานีอากาศที่ใกล้ที่สุด",
+            len(readings) if readings else None,
+            "วัน",
+            ["weather"],
+            is_proxy=True,
+            warning=(
+                WEATHER_MISSING_WARNING
+                if readings
+                else "No daily readings are available for the nearest station."
+            ),
+        ),
+    ]
+
+    for field, key, label, unit in (
+        ("temp_max_c", "weather_average_temp_max_c", "อุณหภูมิสูงสุดเฉลี่ย", "°C"),
+        ("temp_min_c", "weather_average_temp_min_c", "อุณหภูมิต่ำสุดเฉลี่ย", "°C"),
+        ("rainfall_mm", "weather_average_rainfall_mm", "ปริมาณฝนเฉลี่ย", "มม."),
+        ("pm25_ugm3", "weather_average_pm25_ugm3", "PM2.5 เฉลี่ย", "µg/m³"),
+    ):
+        values = [
+            getattr(reading, field)
+            for reading in readings
+            if getattr(reading, field) is not None
+        ]
+        metrics.append(
+            _metric(
+                key,
+                label,
+                sum(values) / len(values) if values else None,
+                unit,
+                ["weather"],
+                min((reading.obs_date for reading in readings), default=None),
+                max((reading.obs_date for reading in readings), default=None),
+                is_proxy=True,
+                warning=(
+                    WEATHER_MISSING_WARNING
+                    if values
+                    else f"No observed {field} values from the nearest station."
+                ),
+            )
+        )
+
+    missing_values = sum(
+        value is None
+        for reading in readings
+        for value in (
+            reading.temp_max_c,
+            reading.temp_min_c,
+            reading.rainfall_mm,
+            reading.pm25_ugm3,
+        )
+    )
+    if missing_values:
+        metrics.append(
+            _metric(
+                "weather_missing_measurements",
+                "จำนวนค่าตรวจวัดอากาศที่ขาดหาย",
+                missing_values,
+                "ค่า",
+                ["weather"],
+                is_proxy=True,
+                warning="Missing weather values are not replaced with zero.",
+            )
+        )
+    return metrics
+
+
+def _unique_fire_events(
+    incidents: list[FireIncidentRecord],
+) -> list[FireIncidentRecord]:
+    primary_reports = sorted(
+        (incident for incident in incidents if not incident.is_duplicate_report),
+        key=lambda item: item.incident_id,
+    )
+    events_by_cluster = {}
+    for incident in primary_reports:
+        events_by_cluster.setdefault(incident.cluster_primary_id, incident)
+    return list(events_by_cluster.values())
+
+
+def _fire_context(
+    listing: RealEstateListingRecord,
+    snapshot: IntegrationSnapshot,
+) -> list[MetricEvidence]:
+    metrics = []
+    if snapshot.fire_stations:
+        nearest_station, station_distance = min(
+            (
+                (
+                    station,
+                    haversine_km(
+                        listing.latitude,
+                        listing.longitude,
+                        station.latitude,
+                        station.longitude,
+                    ),
+                )
+                for station in snapshot.fire_stations
+            ),
+            key=lambda item: (item[1], item[0].station_id),
+        )
+        metrics.extend(
+            [
+                _metric(
+                    "fire_nearest_station_distance_km",
+                    f"ระยะถึงสถานีดับเพลิง {nearest_station.station_id}",
+                    station_distance,
+                    "กม.",
+                    ["fire"],
+                    is_proxy=True,
+                    warning=LOCATION_CONTEXT_WARNING,
+                ),
+                _metric(
+                    "fire_nearest_station_engines",
+                    f"จำนวนรถดับเพลิงที่สถานี {nearest_station.station_id}",
+                    nearest_station.fire_engines,
+                    "คัน",
+                    ["fire"],
+                    is_proxy=True,
+                    warning="Station equipment is not a response-time guarantee.",
+                ),
+            ]
+        )
+    else:
+        metrics.append(
+            _metric(
+                "fire_nearest_station_distance_km",
+                "ระยะถึงสถานีดับเพลิงที่ใกล้ที่สุด",
+                None,
+                "กม.",
+                ["fire"],
+                is_proxy=True,
+                warning="No fire station records are available.",
+            )
+        )
+
+    unique_events = _unique_fire_events(snapshot.fire_incidents)
+    nearby_events = [
+        (incident, haversine_km(
+            listing.latitude,
+            listing.longitude,
+            incident.latitude,
+            incident.longitude,
+        ))
+        for incident in unique_events
+    ]
+    nearby_events = [
+        (incident, distance)
+        for incident, distance in nearby_events
+        if distance <= BUSINESS_EVIDENCE_RADIUS_KM
+    ]
+    metrics.append(
+        _metric(
+            "fire_unique_events_within_2km",
+            "เหตุไฟไหม้ไม่ซ้ำภายใน 2 กม.",
+            len(nearby_events) if snapshot.fire_incidents else None,
+            "เหตุ",
+            ["fire"],
+            is_proxy=True,
+            warning=(
+                f"{LOCATION_CONTEXT_WARNING} Duplicate reports are collapsed by "
+                "cluster primary ID."
+                if snapshot.fire_incidents
+                else "No fire incident records are available."
+            ),
+        )
+    )
+    if nearby_events:
+        for incident, distance in nearby_events:
+            metrics.append(
+                _metric(
+                    f"fire_event_distance_km:{incident.cluster_primary_id}",
+                    f"ระยะถึงเหตุไฟไหม้ {incident.cluster_primary_id}",
+                    distance,
+                    "กม.",
+                    ["fire"],
+                    period_start=incident.reported_at.astimezone(
+                        THAILAND_TIMEZONE
+                    ).date(),
+                    period_end=incident.reported_at.astimezone(
+                        THAILAND_TIMEZONE
+                    ).date(),
+                    is_proxy=True,
+                    warning=LOCATION_CONTEXT_WARNING,
+                )
+            )
+    return metrics
+
+
+def _hospital_context(
+    listing: RealEstateListingRecord,
+    organizations: list[HospitalOrganizationRecord],
+) -> list[MetricEvidence]:
+    if not organizations:
+        return [
+            _metric(
+                "hospital_organizations_within_2km",
+                "สถานพยาบาลในรัศมี 2 กม.",
+                None,
+                "แห่ง",
+                ["hospital"],
+                is_proxy=True,
+                warning="No hospital organization records are available.",
+            ),
+            _metric(
+                "hospital_nearest_distance_km",
+                "ระยะถึงสถานพยาบาลที่ใกล้ที่สุด",
+                None,
+                "กม.",
+                ["hospital"],
+                is_proxy=True,
+                warning="No hospital organization records are available.",
+            ),
+        ]
+
+    distances = [
+        (
+            organization,
+            haversine_km(
+                listing.latitude,
+                listing.longitude,
+                organization.latitude,
+                organization.longitude,
+            ),
+        )
+        for organization in organizations
+    ]
+    nearest, nearest_distance = min(
+        distances,
+        key=lambda item: (item[1], item[0].hospital_code),
+    )
+    nearby_count = sum(
+        distance <= BUSINESS_EVIDENCE_RADIUS_KM
+        for _, distance in distances
+    )
+    return [
+        _metric(
+            "hospital_organizations_within_2km",
+            "สถานพยาบาลในรัศมี 2 กม.",
+            nearby_count,
+            "แห่ง",
+            ["hospital"],
+            is_proxy=True,
+            warning=HOSPITAL_PRIVACY_WARNING,
+        ),
+        _metric(
+            "hospital_nearest_distance_km",
+            f"ระยะถึงสถานพยาบาล {nearest.hospital_code}",
+            nearest_distance,
+            "กม.",
+            ["hospital"],
+            is_proxy=True,
+            warning=HOSPITAL_PRIVACY_WARNING,
+        ),
+        _metric(
+            "hospital_nearest_beds",
+            f"จำนวนเตียงตามข้อมูลสถานพยาบาล {nearest.hospital_code}",
+            nearest.beds,
+            "เตียง",
+            ["hospital"],
+            is_proxy=True,
+            warning=HOSPITAL_PRIVACY_WARNING,
+        ),
+    ]
+
+
+def build_location_context(
+    snapshot: IntegrationSnapshot,
+) -> dict[str, CandidateBusinessEvidence]:
+    context_by_listing = {}
+    for listing in snapshot.listings:
+        context_by_listing[listing.listing_id] = CandidateBusinessEvidence(
+            listing_id=listing.listing_id,
+            access=_traffic_context(listing, snapshot)
+            + _telco_context(listing, snapshot),
+            operating_context=_weather_context(listing, snapshot),
+            risk=_fire_context(listing, snapshot)
+            + _hospital_context(listing, snapshot.hospital_organizations),
+        )
+    return context_by_listing
