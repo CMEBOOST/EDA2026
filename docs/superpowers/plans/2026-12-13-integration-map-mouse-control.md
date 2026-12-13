@@ -59,7 +59,7 @@ git diff --check
 
 In the browser, repeat the same wheel action and verify the map zoom/tile level changes; verify dragging still pans the map and scrolling outside the map still scrolls the page.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```powershell
 git add templates/integration/integration.html README.md
