@@ -38,10 +38,16 @@ class IntegrationRoutingTests(SimpleTestCase):
         self.assertEqual(resolve("/integration/").url_name, "integration")
         self.assertEqual(resolve("/").url_name, "realestate")
 
-    def test_integration_page_reports_not_implemented_until_analysis_exists(self):
-        response = self.client.get("/integration/")
+    def test_integration_page_renders_the_analysis(self):
+        from apps.integration.schemas import IntegrationSnapshot
 
-        self.assertEqual(response.status_code, 501)
+        with patch(
+            "apps.integration.views.load_snapshot",
+            return_value=IntegrationSnapshot(),
+        ):
+            response = self.client.get("/integration/")
+
+        self.assertEqual(response.status_code, 200)
 
 
 class IntegrationSchemaTests(SimpleTestCase):
@@ -1318,3 +1324,126 @@ class LocationContextTests(SimpleTestCase):
                 )
             )
         )
+
+
+class IntegrationViewTests(SimpleTestCase):
+    def _listing(self, index):
+        from core.schemas import RealEstateListingRecord
+
+        return RealEstateListingRecord(
+            listing_id=f"listing-{index}",
+            title=f"Test listing {index}",
+            rent_baht=20000 + index * 1000,
+            area_sqm=80 + index * 5,
+            parking_slots=index,
+            address=f"Test address {index}",
+            latitude=15.0,
+            longitude=104.0,
+        )
+
+    def _snapshot(self, listings=None, source_status=None):
+        from apps.integration.schemas import IntegrationSnapshot, SourceStatus
+
+        listings = listings or [
+            self._listing(index) for index in range(1, 8)
+        ]
+        if source_status is None:
+            synced_at = datetime(2025, 1, 1, tzinfo=timezone.utc)
+            source_status = [
+                SourceStatus(
+                    service="realestate",
+                    status="available",
+                    record_count=len(listings),
+                    synced_at=synced_at,
+                ),
+                SourceStatus(
+                    service="pos",
+                    status="unavailable",
+                    record_count=0,
+                    warning="No persisted records are available.",
+                ),
+                SourceStatus(
+                    service="villages",
+                    status="partial",
+                    record_count=43,
+                    synced_at=synced_at,
+                    warning="One village used the 2567 fallback.",
+                ),
+            ]
+        return IntegrationSnapshot(
+            listings=listings,
+            source_status=source_status,
+        )
+
+    def test_view_renders_separate_tracks_for_all_seven_listings(self):
+        snapshot = self._snapshot()
+
+        with patch(
+            "apps.integration.views.load_snapshot",
+            return_value=snapshot,
+        ) as load_snapshot:
+            response = self.client.get("/integration/")
+
+        self.assertEqual(response.status_code, 200)
+        load_snapshot.assert_called_once_with()
+        report = response.context["report"]
+        self.assertEqual(len(report.baseline), 7)
+        self.assertEqual(len(report.business_evidence), 7)
+        self.assertEqual(
+            {item.listing_id for item in report.business_evidence},
+            {item.listing.listing_id for item in report.baseline},
+        )
+        self.assertFalse(hasattr(report, "business_score"))
+        self.assertContains(response, "Baseline ตามโจทย์")
+        self.assertContains(response, "หลักฐานเชิงธุรกิจ")
+        self.assertContains(response, "ไม่มีการคำนวณคะแนนรวม")
+        self.assertContains(response, "อุปสงค์และลูกค้า")
+        self.assertContains(response, "การเข้าถึงและการเดินทาง")
+        self.assertContains(response, "สถานที่และพื้นที่")
+        self.assertContains(response, "ความเสี่ยงและบริบทบริการ")
+        self.assertContains(response, 'href="/integration/"')
+        self.assertEqual(reverse("realestate"), "/")
+
+    def test_unavailable_source_and_quality_warnings_are_visible(self):
+        from apps.integration.schemas import SourceStatus
+
+        snapshot = self._snapshot(
+            listings=[self._listing(1)],
+            source_status=[
+                SourceStatus(
+                    service="realestate",
+                    status="available",
+                    record_count=1,
+                    synced_at=datetime(2025, 1, 1, tzinfo=timezone.utc),
+                ),
+                SourceStatus(
+                    service="pos",
+                    status="unavailable",
+                    record_count=0,
+                    warning="No POS records have been synced.",
+                ),
+                SourceStatus(
+                    service="villages",
+                    status="partial",
+                    record_count=1,
+                    synced_at=datetime(2025, 1, 1, tzinfo=timezone.utc),
+                    warning="One village was dropped for incomplete income data.",
+                ),
+            ],
+        )
+
+        with patch(
+            "apps.integration.views.load_snapshot",
+            return_value=snapshot,
+        ):
+            response = self.client.get("/integration/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "ไม่พร้อมใช้งาน")
+        self.assertContains(response, "No POS records have been synced.")
+        self.assertContains(
+            response,
+            "One village was dropped for incomplete income data.",
+        )
+        self.assertContains(response, "ไม่ทราบ")
+        self.assertContains(response, "Village quality metadata is unavailable.")

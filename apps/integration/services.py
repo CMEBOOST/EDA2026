@@ -2,6 +2,7 @@ from datetime import datetime
 
 from django.db import models
 from django.db.models import Max
+from django.utils import timezone
 
 from apps.fire.models import FireIncident, FireStation, FireSyncMeta
 from apps.hospital.models import HospitalOrganization, HospitalSyncMeta
@@ -48,7 +49,18 @@ from core.schemas import (
     Worker,
     WorkerHome,
 )
-from .schemas import IntegrationSnapshot, ServiceName, SourceStatus
+from .analysis import (
+    build_assignment_baseline,
+    build_location_context,
+    build_market_evidence,
+)
+from .schemas import (
+    CandidateBusinessEvidence,
+    IntegrationReport,
+    IntegrationSnapshot,
+    ServiceName,
+    SourceStatus,
+)
 
 
 def _village_data_quality() -> VillageDataQuality | None:
@@ -492,4 +504,51 @@ def load_snapshot() -> IntegrationSnapshot:
         fire_incidents=fire_incidents,
         hospital_organizations=hospital_organizations,
         source_status=get_source_status(),
+    )
+
+
+def build_integration_report(
+    snapshot: IntegrationSnapshot,
+) -> IntegrationReport:
+    baseline = build_assignment_baseline(snapshot)
+    market_evidence = build_market_evidence(snapshot)
+    location_context = build_location_context(snapshot)
+    business_evidence = [
+        CandidateBusinessEvidence(
+            listing_id=item.listing.listing_id,
+            demand=market_evidence[item.listing.listing_id].demand,
+            competition=market_evidence[item.listing.listing_id].competition,
+            premises=market_evidence[item.listing.listing_id].premises,
+            business_classifications=market_evidence[
+                item.listing.listing_id
+            ].business_classifications,
+            access=location_context[item.listing.listing_id].access,
+            operating_context=location_context[
+                item.listing.listing_id
+            ].operating_context,
+            risk=location_context[item.listing.listing_id].risk,
+        )
+        for item in baseline
+    ]
+    warnings = list(
+        dict.fromkeys(
+            [
+                status.warning
+                for status in snapshot.source_status
+                if status.warning
+            ]
+            + [
+                warning
+                for item in baseline
+                for warning in item.warnings
+            ]
+        )
+    )
+
+    return IntegrationReport(
+        generated_at=timezone.now(),
+        baseline=baseline,
+        business_evidence=business_evidence,
+        source_status=snapshot.source_status,
+        warnings=warnings,
     )
