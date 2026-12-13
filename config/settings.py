@@ -42,6 +42,7 @@ INSTALLED_APPS = [
     "tailwind",
     "theme",
     "apps.realestate",
+    "apps.integration",
     "apps.labor",
     "apps.villages",
     "apps.pos",

@@ -22,6 +22,7 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     #ให้เป็น root เว็ปเด้อตัวนี้เป็นโจทย์ห้ามแก้
     path('', include("apps.realestate.urls")),
+    path('integration/', include("apps.integration.urls")),
     path('labor/', include("apps.labor.urls")),
     path('villages/', include("apps.villages.urls")),
     path('pos/', include("apps.pos.urls")),

@@ -1,0 +1,126 @@
+from datetime import date, datetime
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from core.schemas import (
+    Company,
+    FireIncidentRecord,
+    FireStationRecord,
+    HospitalOrganizationRecord,
+    PosCustomerRecord,
+    PosProductRecord,
+    PosStoreRecord,
+    PosTransactionRecord,
+    RealEstateListingRecord,
+    RegistryEstablishmentRecord,
+    RegistryHolidayRecord,
+    TelcoFootfallRecord,
+    TelcoTowerRecord,
+    TrafficReadingRecord,
+    TrafficSensorRecord,
+    VillageRecord,
+    WeatherDailyRecord,
+    WeatherStationRecord,
+)
+
+
+ServiceName = Literal[
+    "realestate",
+    "labor",
+    "villages",
+    "pos",
+    "registry",
+    "traffic",
+    "telco",
+    "weather",
+    "fire",
+    "hospital",
+]
+
+
+class SourceStatus(BaseModel):
+    service: ServiceName
+    status: Literal["available", "partial", "unavailable"]
+    record_count: int = Field(default=0, ge=0)
+    synced_at: datetime | None = None
+    period_start: date | datetime | None = None
+    period_end: date | datetime | None = None
+    warning: str | None = None
+
+
+class IntegrationSnapshot(BaseModel):
+    listings: list[RealEstateListingRecord] = Field(default_factory=list)
+    companies: list[Company] = Field(default_factory=list)
+    villages: list[VillageRecord] = Field(default_factory=list)
+    pos_stores: list[PosStoreRecord] = Field(default_factory=list)
+    pos_products: list[PosProductRecord] = Field(default_factory=list)
+    pos_customers: list[PosCustomerRecord] = Field(default_factory=list)
+    pos_transactions: list[PosTransactionRecord] = Field(default_factory=list)
+    registry_establishments: list[RegistryEstablishmentRecord] = Field(
+        default_factory=list
+    )
+    registry_holidays: list[RegistryHolidayRecord] = Field(default_factory=list)
+    traffic_sensors: list[TrafficSensorRecord] = Field(default_factory=list)
+    traffic_readings: list[TrafficReadingRecord] = Field(default_factory=list)
+    telco_towers: list[TelcoTowerRecord] = Field(default_factory=list)
+    telco_readings: list[TelcoFootfallRecord] = Field(default_factory=list)
+    weather_stations: list[WeatherStationRecord] = Field(default_factory=list)
+    weather_daily: list[WeatherDailyRecord] = Field(default_factory=list)
+    fire_stations: list[FireStationRecord] = Field(default_factory=list)
+    fire_incidents: list[FireIncidentRecord] = Field(default_factory=list)
+    hospital_organizations: list[HospitalOrganizationRecord] = Field(
+        default_factory=list
+    )
+    source_status: list[SourceStatus] = Field(default_factory=list)
+
+
+class MetricEvidence(BaseModel):
+    key: str
+    label: str
+    value: int | float | str | None = None
+    unit: str | None = None
+    source_services: list[ServiceName] = Field(default_factory=list)
+    period_start: date | datetime | None = None
+    period_end: date | datetime | None = None
+    is_proxy: bool = False
+    suppressed: bool = False
+    warning: str | None = None
+
+
+class BaselineMatch(BaseModel):
+    entity_id: str
+    distance_km: float = Field(ge=0)
+    contribution: float = Field(ge=0)
+    data_year: int | None = None
+
+
+class CandidateBaseline(BaseModel):
+    listing: RealEstateListingRecord
+    target_worker_sample_count: int = Field(ge=0)
+    target_workers_estimate: float = Field(ge=0)
+    target_village_population: int = Field(ge=0)
+    total_target_people: float = Field(ge=0)
+    companies: list[BaselineMatch] = Field(default_factory=list)
+    villages: list[BaselineMatch] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+
+
+class CandidateBusinessEvidence(BaseModel):
+    listing_id: str
+    demand: list[MetricEvidence] = Field(default_factory=list)
+    competition: list[MetricEvidence] = Field(default_factory=list)
+    premises: list[MetricEvidence] = Field(default_factory=list)
+    access: list[MetricEvidence] = Field(default_factory=list)
+    operating_context: list[MetricEvidence] = Field(default_factory=list)
+    risk: list[MetricEvidence] = Field(default_factory=list)
+
+
+class IntegrationReport(BaseModel):
+    generated_at: datetime
+    baseline: list[CandidateBaseline] = Field(default_factory=list)
+    business_evidence: list[CandidateBusinessEvidence] = Field(
+        default_factory=list
+    )
+    source_status: list[SourceStatus] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
