@@ -1764,7 +1764,7 @@ class IntegrationViewTests(SimpleTestCase):
         self.assertContains(response, 'href="/integration/"')
         self.assertEqual(reverse("realestate"), "/")
 
-    def test_view_renders_map_markers_and_service_layer_control(self):
+    def test_view_renders_map_markers_and_service_filter_panel(self):
         from core.schemas import PosStoreRecord
 
         snapshot = self._snapshot(
@@ -1790,11 +1790,76 @@ class IntegrationViewTests(SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, 'id="integration-map"')
         self.assertContains(response, 'id="integration-map-data"')
-        self.assertContains(response, "L.control.layers")
+        self.assertContains(response, 'id="map-service-filters"')
         markers = response.context.get("map_markers", [])
         self.assertEqual(len(markers), 7)
         self.assertTrue(all(marker["service"] == "realestate" for marker in markers))
         self.assertNotContains(response, "Test POS")
+
+    def test_view_renders_responsive_service_filters_and_radius_control(self):
+        snapshot = self._snapshot()
+
+        with patch(
+            "apps.integration.views.load_snapshot",
+            return_value=snapshot,
+        ):
+            response = self.client.get("/integration/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["map_rental_marker_count"], 7)
+        self.assertContains(response, 'id="map-service-filters"')
+        self.assertContains(response, 'id="map-service-select-all"')
+        self.assertContains(response, 'id="map-service-clear-all"')
+        self.assertContains(response, 'id="map-radius-toggle"')
+        for service in (
+            "realestate",
+            "labor",
+            "villages",
+            "registry",
+            "traffic",
+            "telco",
+            "weather",
+            "fire",
+            "hospital",
+        ):
+            self.assertContains(response, f'data-service-filter="{service}"')
+            self.assertContains(response, f'data-marker-count="{service}"')
+
+    def test_map_radius_layer_uses_configured_distance(self):
+        snapshot = self._snapshot()
+
+        with patch(
+            "apps.integration.views.load_snapshot",
+            return_value=snapshot,
+        ):
+            response = self.client.get("/integration/")
+
+        rental_markers = [
+            marker
+            for marker in response.context["map_markers"]
+            if marker["service"] == "realestate"
+        ]
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'data-radius-meters="2000"')
+        self.assertEqual(len(rental_markers), 7)
+        self.assertEqual(response.context["map_rental_marker_count"], 7)
+
+    def test_radius_control_is_unavailable_without_rental_markers(self):
+        snapshot = self._snapshot(listings=[])
+
+        with patch(
+            "apps.integration.views.load_snapshot",
+            return_value=snapshot,
+        ):
+            response = self.client.get("/integration/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context["map_rental_marker_count"], 0)
+        self.assertContains(response, 'id="integration-map"')
+        self.assertRegex(
+            response.content.decode(),
+            r'<input[^>]*id="map-radius-toggle"[^>]*disabled',
+        )
 
     def test_view_renders_empty_map_state_without_locations(self):
         snapshot = self._snapshot(listings=[])

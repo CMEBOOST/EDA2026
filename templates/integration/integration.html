@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
 <style>
     #integration-map {
-        height: 32rem;
+        height: clamp(24rem, 64vh, 40rem);
         z-index: 0;
     }
 
@@ -51,14 +51,63 @@
         <div>
             <h2 id="map-heading" class="text-2xl font-bold">แผนที่ตำแหน่งข้อมูลจากแต่ละบริการ</h2>
             <p class="text-sm text-gray-600">
-                ใช้ตัวเลือกชั้นข้อมูลบนแผนที่เพื่อเปิดหรือซ่อนตำแหน่งของแต่ละบริการ
-                และเลือกหมุดเพื่อดูรายละเอียด
+                เลือก Service ที่ต้องการเปรียบเทียบ แล้วเลือกหมุดเพื่อดูรายละเอียด
             </p>
         </div>
-        <div class="rounded-lg border bg-white p-3">
+        <div class="rounded-xl border bg-white p-4 shadow-sm">
+            <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                    <h3 class="font-semibold text-gray-900">ตัวกรองชั้นข้อมูล</h3>
+                    <p class="text-xs text-gray-600" aria-live="polite">
+                        แสดง <span id="map-visible-marker-count">0</span>
+                        จาก <span id="map-total-marker-count">0</span> หมุด
+                    </p>
+                </div>
+                <div class="flex gap-2">
+                    <button id="map-service-select-all" type="button"
+                        class="rounded-md border border-blue-700 px-3 py-2 text-sm font-medium text-blue-800 hover:bg-blue-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-700">
+                        เลือกทั้งหมด
+                    </button>
+                    <button id="map-service-clear-all" type="button"
+                        class="rounded-md border border-gray-300 px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gray-700">
+                        ล้างทั้งหมด
+                    </button>
+                </div>
+            </div>
+
+            <fieldset id="map-service-filters" class="mt-4">
+                <legend class="sr-only">เลือก Service ที่ต้องการแสดงบนแผนที่</legend>
+                <div class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+                    {% for item in map_service_options %}
+                    <label class="flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm hover:bg-gray-50 focus-within:ring-2 focus-within:ring-blue-700">
+                        <input type="checkbox" class="map-service-filter h-4 w-4 rounded border-gray-300 text-blue-700 focus:ring-blue-700"
+                            data-service-filter="{{ item.service }}" checked>
+                        <span class="h-3 w-3 shrink-0 rounded-full" style="background-color: {{ item.color }}"></span>
+                        <span class="min-w-0 flex-1 truncate">{{ item.label }}</span>
+                        <span class="rounded-full bg-gray-100 px-2 py-0.5 text-xs tabular-nums text-gray-700"
+                            data-marker-count="{{ item.service }}">0</span>
+                    </label>
+                    {% endfor %}
+                </div>
+            </fieldset>
+
+            <div class="mt-3 flex flex-col gap-3 rounded-lg bg-blue-50 p-3 sm:flex-row sm:items-center sm:justify-between">
+                <label for="map-radius-toggle" class="flex min-h-11 cursor-pointer items-center gap-3 text-sm text-blue-950">
+                    <input id="map-radius-toggle" type="checkbox" data-radius-meters="2000" class="h-4 w-4 rounded border-blue-400 text-blue-700 focus:ring-blue-700"
+                        {% if map_rental_marker_count %}checked{% else %}disabled{% endif %}>
+                    <span class="font-semibold">รัศมี 2 กม. รอบทำเลห้องเช่า</span>
+                    <span class="text-xs text-blue-800">({{ map_rental_marker_count }} แห่ง)</span>
+                </label>
+                <p class="text-xs text-blue-900">
+                    วงระยะเป็นภาพอ้างอิงเท่านั้น ไม่กรองหรือซ่อนหมุดที่อยู่นอกวง
+                </p>
+            </div>
+        </div>
+
+        <div class="overflow-hidden rounded-xl border bg-white p-2 shadow-sm">
             <div id="integration-map" class="w-full rounded-md" role="region" aria-label="แผนที่ตำแหน่งข้อมูลจากแต่ละบริการ"></div>
             {% if not map_markers %}
-            <p class="mt-3 rounded bg-gray-50 p-3 text-sm text-gray-600">
+            <p class="mt-3 rounded-lg bg-gray-50 p-3 text-sm text-gray-600">
                 ไม่มีตำแหน่งที่มีพิกัดสำหรับแสดงบนแผนที่
             </p>
             {% endif %}
@@ -67,6 +116,7 @@
             POS ไม่มีพิกัดที่ยืนยันได้ จึงไม่แสดงหมุด; จุดจราจร เสาโทรศัพท์ และสถานีอากาศแสดงตำแหน่งอุปกรณ์ ไม่ใช่ตำแหน่งลูกค้าหรือผู้เดินทาง
         </p>
         {{ map_markers|json_script:"integration-map-data" }}
+        {{ map_service_options|json_script:"integration-map-services" }}
     </section>
 
     <section class="space-y-4" aria-labelledby="sources-heading">
@@ -330,9 +380,11 @@
     document.addEventListener("DOMContentLoaded", function () {
         const mapElement = document.getElementById("integration-map");
         const dataElement = document.getElementById("integration-map-data");
-        if (!mapElement || !dataElement) return;
+        const servicesElement = document.getElementById("integration-map-services");
+        if (!mapElement || !dataElement || !servicesElement) return;
 
         const markers = JSON.parse(dataElement.textContent);
+        const serviceOptions = JSON.parse(servicesElement.textContent);
         const map = L.map(mapElement, { scrollWheelZoom: false });
         const tileUrl =
             "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}";
@@ -342,28 +394,44 @@
                 "Tiles &copy; Esri &mdash; Source: Esri, HERE, Garmin, FAO, NOAA",
         }).addTo(map);
 
-        const serviceLayers = {
-            realestate: { label: "ทำเลห้องเช่า", color: "#2563eb" },
-            labor: { label: "สถานประกอบการ", color: "#16a34a" },
-            villages: { label: "หมู่บ้าน", color: "#ca8a04" },
-            registry: { label: "กิจการทะเบียน", color: "#9333ea" },
-            traffic: { label: "จุดตรวจจราจร", color: "#ea580c" },
-            telco: { label: "เสาโทรศัพท์", color: "#0891b2" },
-            weather: { label: "สถานีอากาศ", color: "#475569" },
-            fire: { label: "สถานี / เหตุเพลิงไหม้", color: "#dc2626" },
-            hospital: { label: "สถานพยาบาล", color: "#e11d48" },
-        };
-        const overlays = {};
+        const serviceLayers = Object.fromEntries(
+            serviceOptions.map((option) => [option.service, option])
+        );
+        const serviceGroups = Object.fromEntries(
+            serviceOptions.map((option) => [option.service, L.layerGroup()])
+        );
+        const serviceCounts = Object.fromEntries(
+            serviceOptions.map((option) => [option.service, 0])
+        );
+        const serviceFilters = Array.from(
+            document.querySelectorAll("[data-service-filter]")
+        );
         const markersForBounds = [];
+        const rentalMarkers = markers.filter((item) => item.service === "realestate");
+        const radiusToggle = document.getElementById("map-radius-toggle");
+        const radiusMeters = Number(radiusToggle.dataset.radiusMeters);
+        const radiusLayer = L.layerGroup();
+
+        map.createPane("radiusPane");
+        map.getPane("radiusPane").style.zIndex = "350";
+        rentalMarkers.forEach(function (item) {
+            L.circle([item.latitude, item.longitude], {
+                pane: "radiusPane",
+                radius: radiusMeters,
+                color: "#1d4ed8",
+                fillColor: "#60a5fa",
+                fillOpacity: 0.06,
+                weight: 2,
+            }).addTo(radiusLayer);
+        });
+        if (radiusToggle?.checked && rentalMarkers.length > 0) {
+            radiusLayer.addTo(map);
+        }
 
         markers.forEach(function (item) {
             const service = serviceLayers[item.service];
             if (!service) {
                 throw new Error(`Unknown Integration map service: ${item.service}`);
-            }
-
-            if (!overlays[item.service]) {
-                overlays[item.service] = L.layerGroup().addTo(map);
             }
 
             const marker = L.circleMarker(
@@ -393,17 +461,78 @@
             });
 
             marker.bindPopup(popup);
-            overlays[item.service].addLayer(marker);
+            serviceGroups[item.service].addLayer(marker);
+            serviceCounts[item.service] += 1;
             markersForBounds.push(marker);
         });
 
-        if (Object.keys(overlays).length > 0) {
-            const namedOverlays = {};
-            Object.keys(overlays).forEach(function (serviceKey) {
-                namedOverlays[serviceLayers[serviceKey].label] = overlays[serviceKey];
-            });
-            L.control.layers(null, namedOverlays).addTo(map);
+        function setServiceVisibility(input, isVisible) {
+            const service = input.dataset.serviceFilter;
+            input.checked = isVisible;
+            if (isVisible) {
+                serviceGroups[service].addTo(map);
+            } else {
+                map.removeLayer(serviceGroups[service]);
+            }
         }
+
+        function updateFilterSummary() {
+            let visibleCount = 0;
+            let totalCount = 0;
+            serviceOptions.forEach(function (option) {
+                const count = serviceCounts[option.service];
+                totalCount += count;
+                const countElement = document.querySelector(
+                    `[data-marker-count="${option.service}"]`
+                );
+                if (countElement) countElement.textContent = count.toLocaleString();
+                const input = serviceFilters.find(
+                    (item) => item.dataset.serviceFilter === option.service
+                );
+                if (input && input.checked) visibleCount += count;
+            });
+            document.getElementById("map-visible-marker-count").textContent =
+                visibleCount.toLocaleString();
+            document.getElementById("map-total-marker-count").textContent =
+                totalCount.toLocaleString();
+        }
+
+        serviceFilters.forEach(function (input) {
+            const service = input.dataset.serviceFilter;
+            const count = serviceCounts[service];
+            input.disabled = count === 0;
+            input.checked = count > 0;
+            if (input.checked) serviceGroups[service].addTo(map);
+            input.addEventListener("change", function () {
+                setServiceVisibility(input, input.checked);
+                updateFilterSummary();
+            });
+        });
+
+        document
+            .getElementById("map-service-select-all")
+            .addEventListener("click", function () {
+                serviceFilters.forEach(function (input) {
+                    if (!input.disabled) setServiceVisibility(input, true);
+                });
+                updateFilterSummary();
+            });
+        document
+            .getElementById("map-service-clear-all")
+            .addEventListener("click", function () {
+                serviceFilters.forEach(function (input) {
+                    if (!input.disabled) setServiceVisibility(input, false);
+                });
+                updateFilterSummary();
+            });
+        radiusToggle?.addEventListener("change", function () {
+            if (radiusToggle.checked) {
+                radiusLayer.addTo(map);
+            } else {
+                map.removeLayer(radiusLayer);
+            }
+        });
+        updateFilterSummary();
 
         if (markersForBounds.length === 1) {
             map.setView(markersForBounds[0].getLatLng(), 13);

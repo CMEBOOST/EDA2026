@@ -4,6 +4,19 @@ from .analysis import build_map_markers
 from .services import build_integration_report, load_snapshot
 
 
+MAP_SERVICE_OPTIONS = (
+    {"service": "realestate", "label": "ทำเลห้องเช่า", "color": "#2563eb"},
+    {"service": "labor", "label": "สถานประกอบการ", "color": "#16a34a"},
+    {"service": "villages", "label": "หมู่บ้าน", "color": "#ca8a04"},
+    {"service": "registry", "label": "กิจการทะเบียน", "color": "#9333ea"},
+    {"service": "traffic", "label": "จุดตรวจจราจร", "color": "#ea580c"},
+    {"service": "telco", "label": "เสาโทรศัพท์", "color": "#0891b2"},
+    {"service": "weather", "label": "สถานีอากาศ", "color": "#475569"},
+    {"service": "fire", "label": "สถานี / เหตุเพลิงไหม้", "color": "#dc2626"},
+    {"service": "hospital", "label": "สถานพยาบาล", "color": "#e11d48"},
+)
+
+
 def integration(request):
     snapshot = load_snapshot()
     report = build_integration_report(snapshot)
@@ -11,6 +24,9 @@ def integration(request):
         marker.model_dump(mode="json")
         for marker in build_map_markers(snapshot)
     ]
+    map_rental_marker_count = sum(
+        marker["service"] == "realestate" for marker in map_markers
+    )
     evidence_by_listing = {
         evidence.listing_id: evidence
         for evidence in report.business_evidence
@@ -48,5 +64,7 @@ def integration(request):
             "report": report,
             "candidate_rows": candidate_rows,
             "map_markers": map_markers,
+            "map_rental_marker_count": map_rental_marker_count,
+            "map_service_options": MAP_SERVICE_OPTIONS,
         },
     )
