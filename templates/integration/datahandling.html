@@ -1,0 +1,178 @@
+{% extends "base.html" %}
+
+{% block title %}ปัญหาคุณภาพข้อมูลและวิธีจัดการ{% endblock %}
+
+{% block content %}
+<div class="space-y-8">
+    <header class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+            <h1 class="text-3xl font-bold text-slate-900">ปัญหาคุณภาพข้อมูลและวิธีจัดการ</h1>
+            <p class="mt-1 text-sm text-slate-600">
+                สรุปปัญหาที่พบระหว่างการดึงและเชื่อมข้อมูลจากทุก service พร้อมแนวทางการทำความสะอาดและข้อจำกัดในการตีความ
+            </p>
+        </div>
+        <a href="{% url 'integration' %}"
+            class="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50">
+            ← กลับหน้าวิเคราะห์ทำเล
+        </a>
+    </header>
+
+    <section class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-label="สรุปสถานะแหล่งข้อมูล">
+        <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+            <p class="text-xs font-medium uppercase tracking-wider text-slate-500">แหล่งข้อมูลทั้งหมด</p>
+            <p class="mt-1 text-2xl font-bold text-slate-900 tabular-nums">{{ report.source_status|length }}</p>
+            <p class="mt-1 text-xs text-slate-500">services ในระบบบูรณาการ</p>
+        </div>
+        <div class="rounded-xl border border-emerald-200 bg-emerald-50/60 p-4 shadow-sm">
+            <p class="text-xs font-medium uppercase tracking-wider text-emerald-700">พร้อมใช้งาน (Available)</p>
+            <p class="mt-1 text-2xl font-bold text-emerald-900 tabular-nums">{{ available_count }}</p>
+            <p class="mt-1 text-xs text-emerald-700">มีข้อมูลครบตามตารางหลัก</p>
+        </div>
+        <div class="rounded-xl border border-amber-200 bg-amber-50/60 p-4 shadow-sm">
+            <p class="text-xs font-medium uppercase tracking-wider text-amber-700">ข้อมูลบางส่วน / ขาด</p>
+            <p class="mt-1 text-2xl font-bold text-amber-900 tabular-nums">{{ partial_count|add:unavailable_count }}</p>
+            <p class="mt-1 text-xs text-amber-700">partial {{ partial_count }} · unavailable {{ unavailable_count }}</p>
+        </div>
+        <div class="rounded-xl border border-blue-200 bg-blue-50/60 p-4 shadow-sm">
+            <p class="text-xs font-medium uppercase tracking-wider text-blue-700">คำเตือนจาก Snapshot</p>
+            <p class="mt-1 text-2xl font-bold text-blue-900 tabular-nums">{{ report.warnings|length }}</p>
+            <p class="mt-1 text-xs text-blue-700">รายการที่ตรวจพบในรอบล่าสุด</p>
+        </div>
+    </section>
+
+    <section class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4" aria-labelledby="principles-heading">
+        <h2 id="principles-heading" class="text-lg font-bold text-slate-900">หลักการจัดการคุณภาพข้อมูลของระบบ</h2>
+        <div class="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4 text-sm">
+            <div class="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-1">
+                <h3 class="font-bold text-slate-900">1. ไม่เติมค่า 0 แทนค่าว่าง</h3>
+                <p class="text-xs text-slate-600">
+                    ค่าที่วัดไม่ได้ เช่น <code>-999</code>, ค่าหลุดช่วง <code>PLAUSIBLE_RANGES</code> หรือชั่วโมงที่ขาด เก็บเป็น <code>None</code> เพื่อไม่ให้ค่าเฉลี่ยเพี้ยน
+                </p>
+            </div>
+            <div class="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-1">
+                <h3 class="font-bold text-slate-900">2. Normalize เฉพาะที่พิสูจน์ได้</h3>
+                <p class="text-xs text-slate-600">
+                    แก้พิกัดสลับช่องใน <code>fire</code>, แปลง พ.ศ./UTC เป็น ค.ศ./+07:00, แปลง <code>period_end</code> และจัดมาตรฐานรหัส ICD-10
+                </p>
+            </div>
+            <div class="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-1">
+                <h3 class="font-bold text-slate-900">3. ยุบข้อมูลซ้ำด้วย Key จริง</h3>
+                <p class="text-xs text-slate-600">
+                    รวมใบแจ้งไฟซ้ำเป็นคลัสเตอร์ ใช้ <code>person_key</code> แทน HN ใช้ <code>(reg_no, branch_no)</code> แทนชื่อร้าน และยุบวันหยุดเป็นระดับวัน
+                </p>
+            </div>
+            <div class="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-1">
+                <h3 class="font-bold text-slate-900">4. Fallback อย่างโปร่งใส</h3>
+                <p class="text-xs text-slate-600">
+                    หมู่บ้านที่ขาดข้อมูลปี 2568 ใช้ปี 2567 แทนพร้อมแจ้งเตือน และหาก API ล่มจะสลับอ่าน DB ล่าสุดพร้อมติด <code>upstream_warning</code>
+                </p>
+            </div>
+        </div>
+    </section>
+
+    {% if report.warnings %}
+    <section class="rounded-2xl border border-amber-300 bg-amber-50 p-5 space-y-2" aria-labelledby="live-warnings-heading">
+        <h2 id="live-warnings-heading" class="text-base font-bold text-amber-950">คำเตือนคุณภาพข้อมูลจาก Snapshot ปัจจุบัน</h2>
+        <ul class="list-disc space-y-1 pl-5 text-sm text-amber-950">
+            {% for warning in report.warnings %}
+            <li>{{ warning }}</li>
+            {% endfor %}
+        </ul>
+    </section>
+    {% endif %}
+
+    <section class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4" aria-labelledby="catalog-heading">
+        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 border-b border-slate-100 pb-4">
+            <div>
+                <h2 id="catalog-heading" class="text-lg font-bold text-slate-900">รายการปัญหาคุณภาพข้อมูลและวิธีจัดการราย Service</h2>
+                <p class="mt-0.5 text-xs text-slate-500">
+                    ครอบคลุมทั้งปัญหาที่ตรวจพบในชั้น Parser/Schema และข้อจำกัดเชิงความหมายในชั้น Integration
+                </p>
+            </div>
+            <div class="flex flex-wrap gap-1.5" role="group" aria-label="กรองตามประเภทปัญหา">
+                <button type="button" data-dh-filter="all" class="dh-filter-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-blue-600 bg-blue-600 text-white cursor-pointer">
+                    ทั้งหมด ({{ data_quality_rows|length }})
+                </button>
+                <button type="button" data-dh-filter="coords_time" class="dh-filter-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer">
+                    พิกัด / เวลา / รูปแบบ
+                </button>
+                <button type="button" data-dh-filter="missing_range" class="dh-filter-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer">
+                    ค่าขาดหาย / นอกช่วง
+                </button>
+                <button type="button" data-dh-filter="dup_ref" class="dh-filter-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer">
+                    ข้อมูลซ้ำ / อ้างอิงผิด
+                </button>
+                <button type="button" data-dh-filter="integration" class="dh-filter-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer">
+                    ข้อจำกัดเชิงธุรกิจ
+                </button>
+            </div>
+        </div>
+
+        <div class="flex items-center justify-between text-xs text-slate-500">
+            <span id="dh-row-count">แสดง {{ data_quality_rows|length }} จาก {{ data_quality_rows|length }} รายการ</span>
+        </div>
+
+        <div class="overflow-x-auto rounded-lg border border-slate-200">
+            <table class="min-w-full divide-y divide-slate-200 text-xs sm:text-sm">
+                <thead class="bg-slate-50 text-left text-xs uppercase text-slate-500">
+                    <tr>
+                        <th class="py-2.5 px-3 font-semibold">Service</th>
+                        <th class="py-2.5 px-3 font-semibold">ประเภทปัญหา</th>
+                        <th class="py-2.5 px-3 font-semibold">ปัญหาที่พบระหว่างทาง</th>
+                        <th class="py-2.5 px-3 font-semibold">วิธีจัดการของเรา</th>
+                        <th class="py-2.5 px-3 font-semibold">ผลต่อการวิเคราะห์</th>
+                    </tr>
+                </thead>
+                <tbody id="dh-tbody" class="divide-y divide-slate-200 bg-white">
+                    {% for row in data_quality_rows %}
+                    <tr data-dh-category="{{ row.category }}">
+                        <td class="py-3 px-3 font-bold text-slate-900 whitespace-nowrap">{{ row.service }}</td>
+                        <td class="py-3 px-3 whitespace-nowrap">
+                            <span class="px-2 py-0.5 rounded-full text-xs font-medium {{ row.category_badge_class }}">
+                                {{ row.category_label }}
+                            </span>
+                        </td>
+                        <td class="py-3 px-3 space-y-1">
+                            <div class="font-medium text-slate-900">{{ row.issue_title }}</div>
+                            <div class="font-mono text-xs text-slate-500">{{ row.issue_codes }}</div>
+                        </td>
+                        <td class="py-3 px-3 text-slate-700">{{ row.handling }}</td>
+                        <td class="py-3 px-3 text-slate-600">{{ row.impact }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+</div>
+
+<script>
+    document.addEventListener("DOMContentLoaded", function () {
+        const buttons = document.querySelectorAll(".dh-filter-btn");
+        const rows = document.querySelectorAll("#dh-tbody tr");
+        const countEl = document.getElementById("dh-row-count");
+
+        buttons.forEach(function (btn) {
+            btn.addEventListener("click", function () {
+                const filter = btn.dataset.dhFilter;
+                buttons.forEach(function (b) {
+                    b.classList.remove("border-blue-600", "bg-blue-600", "text-white");
+                    b.classList.add("border-slate-200", "bg-white", "text-slate-700");
+                });
+                btn.classList.add("border-blue-600", "bg-blue-600", "text-white");
+                btn.classList.remove("border-slate-200", "bg-white", "text-slate-700");
+
+                let visible = 0;
+                rows.forEach(function (r) {
+                    const show = filter === "all" || r.dataset.dhCategory === filter;
+                    r.classList.toggle("hidden", !show);
+                    if (show) visible++;
+                });
+                if (countEl) {
+                    countEl.textContent = `แสดง ${visible} จาก ${rows.length} รายการ`;
+                }
+            });
+        });
+    });
+</script>
+{% endblock %}

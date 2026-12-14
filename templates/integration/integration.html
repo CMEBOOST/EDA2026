@@ -209,6 +209,201 @@
         {% endif %}
     </section>
 
+    <section class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-5" aria-labelledby="lineage-heading">
+        <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 border-b border-slate-100 pb-4">
+            <div>
+                <h2 id="lineage-heading" class="text-lg font-bold text-slate-900 flex items-center">
+                    <svg class="w-5 h-5 mr-2 text-blue-600 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2"
+                            d="M7.5 21L3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5" />
+                    </svg>
+                    แผนผังการเชื่อมข้อมูล (Data Linkage &amp; Join Keys)
+                </h2>
+                <p class="mt-0.5 text-xs text-slate-500">
+                    แสดงแหล่งข้อมูลต้นทาง ตาราง/Model และคอลัมน์ที่ใช้เชื่อมโยงจากทั้ง 10 services เข้าสู่การวิเคราะห์ทำเล
+                </p>
+            </div>
+            <div class="flex flex-wrap gap-1.5" role="group" aria-label="กรองตามบทบาทข้อมูล">
+                <button type="button" data-lineage-filter="all" class="lineage-filter-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-blue-600 bg-blue-600 text-white cursor-pointer">
+                    ทั้งหมด (10)
+                </button>
+                <button type="button" data-lineage-filter="anchor" class="lineage-filter-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer">
+                    Anchor
+                </button>
+                <button type="button" data-lineage-filter="baseline" class="lineage-filter-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer">
+                    Baseline
+                </button>
+                <button type="button" data-lineage-filter="market" class="lineage-filter-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer">
+                    Market
+                </button>
+                <button type="button" data-lineage-filter="context" class="lineage-filter-btn px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 cursor-pointer">
+                    Context
+                </button>
+            </div>
+        </div>
+
+        <div class="space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <h3 class="text-sm font-bold text-slate-800">ภาพรวมการเชื่อมโยงเชิงพื้นที่และเชิงเวลา</h3>
+                <div class="flex flex-wrap items-center gap-4 text-xs text-slate-500">
+                    <span class="inline-flex items-center gap-1.5">
+                        <span class="w-4 h-0.5 bg-blue-600 inline-block"></span> เชื่อมด้วยพิกัด (Haversine)
+                    </span>
+                    <span class="inline-flex items-center gap-1.5">
+                        <span class="w-4 h-0.5 border-t-2 border-dashed border-amber-500 inline-block"></span> เชื่อมด้วยวันที่ (Date Join)
+                    </span>
+                </div>
+            </div>
+
+            <div id="lineage-diagram-canvas" class="relative">
+                <svg id="lineage-diagram-svg" class="hidden lg:block absolute inset-0 w-full h-full pointer-events-none z-0" aria-hidden="true">
+                    <defs>
+                        <marker id="lineage-arrow-primary" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                            <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb" />
+                        </marker>
+                        <marker id="lineage-arrow-warning" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                            <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706" />
+                        </marker>
+                    </defs>
+                </svg>
+
+                <div class="relative z-10 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+                    <div class="lg:col-span-3 flex flex-col justify-center">
+                        <div id="lineage-node-anchor" class="rounded-xl border-2 border-blue-600 bg-blue-50/60 p-4 space-y-2 shadow-sm">
+                            <div class="flex items-center justify-between">
+                                <span class="text-xs font-bold uppercase tracking-wide text-blue-700">Anchor (จุดตั้งต้น)</span>
+                                <span class="text-xs px-2 py-0.5 rounded bg-white border border-blue-200 font-mono text-slate-700">HTML</span>
+                            </div>
+                            <div class="font-bold text-base text-slate-900">realestate</div>
+                            <div class="text-xs text-slate-600">ตาราง: <code class="font-mono text-slate-900">RealEstateListing</code></div>
+                            <div class="pt-1.5 border-t border-blue-200/80 text-xs space-y-1 text-slate-700">
+                                <div><span class="text-slate-500">Key:</span> <code class="font-mono">listing_id</code></div>
+                                <div><span class="text-slate-500">Spatial:</span> <code class="font-mono">latitude, longitude</code></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="flex lg:hidden justify-center -my-3 text-blue-600">
+                        <svg class="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                            <path d="M12 5v14M5 13l7 7 7-7" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                    </div>
+
+                    <div class="hidden lg:block lg:col-span-2"></div>
+
+                    <div class="lg:col-span-7 space-y-4">
+                        <div id="lineage-node-baseline" class="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2.5">
+                            <div class="flex items-center justify-between">
+                                <span class="text-xs font-bold text-emerald-700 uppercase tracking-wide">
+                                    1. Baseline Score (รัศมี 2 กม. Haversine)
+                                </span>
+                                <span class="text-xs text-slate-500">น้ำหนักคะแนนหลัก</span>
+                            </div>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                <div class="p-2.5 rounded-lg bg-white border border-slate-200 text-xs space-y-1">
+                                    <div class="font-bold text-slate-900">labor <span class="font-normal text-slate-500">(API JSON)</span></div>
+                                    <div class="text-slate-600"><code>LaborCompany</code> ↔ <code>LaborWorker</code></div>
+                                    <div class="text-slate-700">เชื่อม: <code>company_id</code>, <code>lat/lon</code></div>
+                                    <div class="text-slate-500">กรอง: <code>monthly_salary &ge; 35,000</code></div>
+                                </div>
+                                <div class="p-2.5 rounded-lg bg-white border border-slate-200 text-xs space-y-1">
+                                    <div class="font-bold text-slate-900">villages <span class="font-normal text-slate-500">(Excel)</span></div>
+                                    <div class="text-slate-600"><code>Village</code></div>
+                                    <div class="text-slate-700">เชื่อม: <code>lat/lon</code>, <code>data_year</code></div>
+                                    <div class="text-slate-500">กรอง: <code>avg_income &ge; 100,000</code></div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div id="lineage-node-market" class="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2.5">
+                            <div class="flex items-center justify-between">
+                                <span class="text-xs font-bold text-amber-700 uppercase tracking-wide">
+                                    2. Market Evidence (คู่แข่ง &amp; กำลังซื้อ)
+                                </span>
+                                <span class="text-xs text-slate-500">เชื่อมข้ามระบบด้วยวันที่</span>
+                            </div>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 items-center">
+                                <div id="lineage-sub-registry" class="p-2.5 rounded-lg bg-white border border-slate-200 text-xs space-y-1">
+                                    <div class="font-bold text-slate-900">registry <span class="font-normal text-slate-500">(CSV cp874)</span></div>
+                                    <div class="text-slate-600"><code>RegistryEstablishment</code>, <code>RegistryHoliday</code></div>
+                                    <div class="text-slate-700">เชื่อม: <code>lat/lon</code>, <code>tsic_code</code></div>
+                                    <div class="text-slate-500">วันหยุด: <code>holiday_date</code></div>
+                                </div>
+                                <div id="lineage-sub-pos" class="p-2.5 rounded-lg bg-white border border-slate-200 text-xs space-y-1">
+                                    <div class="font-bold text-slate-900">pos <span class="font-normal text-slate-500">(API JSON)</span></div>
+                                    <div class="text-slate-600"><code>PosStore</code> ↔ <code>PosTransaction</code></div>
+                                    <div class="text-slate-700">เชื่อม: <code>store_code</code>, <code>customer_id</code></div>
+                                    <div class="text-slate-500">วันที่ขาย: <code>txn_time</code></div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div id="lineage-node-context" class="rounded-xl border border-slate-200 bg-slate-50 p-3.5 space-y-2.5">
+                            <div class="flex items-center justify-between">
+                                <span class="text-xs font-bold text-cyan-700 uppercase tracking-wide">
+                                    3. Location Context (บริบทพื้นที่ใกล้เคียง)
+                                </span>
+                                <span class="text-xs text-slate-500">Haversine รัศมีใกล้เคียง</span>
+                            </div>
+                            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2 text-xs text-slate-700">
+                                <div class="p-2 rounded-lg bg-white border border-slate-200">
+                                    <span class="font-bold text-slate-900">traffic</span>: <code>sensor_id</code> + <code>lat/lon</code>
+                                </div>
+                                <div class="p-2 rounded-lg bg-white border border-slate-200">
+                                    <span class="font-bold text-slate-900">telco</span>: <code>tower_id</code> + <code>lat/lon</code>
+                                </div>
+                                <div class="p-2 rounded-lg bg-white border border-slate-200">
+                                    <span class="font-bold text-slate-900">weather</span>: <code>station_id</code> + <code>lat/lon</code>
+                                </div>
+                                <div class="p-2 rounded-lg bg-white border border-slate-200">
+                                    <span class="font-bold text-slate-900">fire</span>: <code>station_id</code>, <code>cluster_primary_id</code> + <code>lat/lon</code>
+                                </div>
+                                <div class="p-2 rounded-lg bg-white border border-slate-200 sm:col-span-2">
+                                    <span class="font-bold text-slate-900">hospital</span>: <code>hospital_code</code>, <code>patient_id</code>, <code>person_key</code> + <code>lat/lon</code>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="space-y-2 pt-2 border-t border-slate-100">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <h3 class="text-sm font-bold text-slate-800">ตารางสรุปแหล่งข้อมูล ตาราง และคอลัมน์เชื่อมข้อมูล</h3>
+                <span id="lineage-row-count" class="text-xs text-slate-500">แสดง 10 จาก 10 services</span>
+            </div>
+            <div class="overflow-x-auto rounded-lg border border-slate-200">
+                <table class="min-w-full divide-y divide-slate-200 text-xs sm:text-sm">
+                    <thead class="bg-slate-50 text-left text-xs uppercase text-slate-500">
+                        <tr>
+                            <th class="py-2.5 px-3 font-semibold">Service</th>
+                            <th class="py-2.5 px-3 font-semibold">แหล่งข้อมูลต้นทาง</th>
+                            <th class="py-2.5 px-3 font-semibold">ตาราง / Model</th>
+                            <th class="py-2.5 px-3 font-semibold">คอลัมน์ / ฟิลด์ที่ใช้เชื่อม</th>
+                            <th class="py-2.5 px-3 font-semibold">บทบาท</th>
+                        </tr>
+                    </thead>
+                    <tbody id="lineage-tbody" class="divide-y divide-slate-200 bg-white">
+                        {% for row in data_lineage_rows %}
+                        <tr data-lineage-role="{{ row.role }}">
+                            <td class="py-2.5 px-3 font-bold text-slate-900">{{ row.service }}</td>
+                            <td class="py-2.5 px-3 text-slate-600">{{ row.source }}</td>
+                            <td class="py-2.5 px-3 font-mono text-xs text-slate-800">{{ row.tables }}</td>
+                            <td class="py-2.5 px-3 text-xs text-slate-700">{{ row.join_fields }}</td>
+                            <td class="py-2.5 px-3">
+                                <span class="px-2 py-0.5 rounded-full text-xs font-medium {{ row.role_badge_class }}">
+                                    {{ row.role_label }}
+                                </span>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </section>
+
     <section class="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4" aria-labelledby="baseline-heading">
         <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3 border-b border-slate-100 pb-4">
             <div>
@@ -1169,6 +1364,121 @@
         setTimeout(function () {
             map.invalidateSize();
         }, 200);
+    });
+</script>
+<script>
+    document.addEventListener("DOMContentLoaded", function () {
+        const buttons = document.querySelectorAll(".lineage-filter-btn");
+        const rows = document.querySelectorAll("#lineage-tbody tr");
+        const countEl = document.getElementById("lineage-row-count");
+
+        buttons.forEach(function (btn) {
+            btn.addEventListener("click", function () {
+                const filter = btn.dataset.lineageFilter;
+                buttons.forEach(function (b) {
+                    b.classList.remove("border-blue-600", "bg-blue-600", "text-white");
+                    b.classList.add("border-slate-200", "bg-white", "text-slate-700");
+                });
+                btn.classList.add("border-blue-600", "bg-blue-600", "text-white");
+                btn.classList.remove("border-slate-200", "bg-white", "text-slate-700");
+
+                let visible = 0;
+                rows.forEach(function (r) {
+                    const show = filter === "all" || r.dataset.lineageRole === filter;
+                    r.classList.toggle("hidden", !show);
+                    if (show) visible++;
+                });
+                if (countEl) {
+                    countEl.textContent = `แสดง ${visible} จาก ${rows.length} services`;
+                }
+            });
+        });
+
+        function drawLineageConnectors() {
+            const canvas = document.getElementById("lineage-diagram-canvas");
+            const svg = document.getElementById("lineage-diagram-svg");
+            if (!canvas || !svg || window.innerWidth < 1024) return;
+
+            const defs = svg.querySelector("defs").outerHTML;
+            svg.innerHTML = defs;
+
+            const cRect = canvas.getBoundingClientRect();
+            const anchorEl = document.getElementById("lineage-node-anchor");
+            if (!anchorEl) return;
+            const anchor = anchorEl.getBoundingClientRect();
+
+            const targets = [
+                { el: document.getElementById("lineage-node-baseline"), label: "Haversine ≤ 2 กม." },
+                { el: document.getElementById("lineage-node-market"), label: "รัศมี + TSIC" },
+                { el: document.getElementById("lineage-node-context"), label: "พิกัดใกล้เคียง" },
+            ];
+
+            const startX = anchor.right - cRect.left;
+            const startY = anchor.top + anchor.height / 2 - cRect.top;
+
+            targets.forEach(function (t, idx) {
+                if (!t.el) return;
+                const tRect = t.el.getBoundingClientRect();
+                const endX = tRect.left - cRect.left - 4;
+                const endY = tRect.top + tRect.height / 2 - cRect.top;
+                const midX = startX + (endX - startX) * 0.5;
+
+                const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+                path.setAttribute("d", `M ${startX} ${startY} C ${midX} ${startY}, ${midX} ${endY}, ${endX} ${endY}`);
+                path.setAttribute("fill", "none");
+                path.setAttribute("stroke", "#2563eb");
+                path.setAttribute("stroke-width", "2");
+                path.setAttribute("marker-end", "url(#lineage-arrow-primary)");
+                svg.appendChild(path);
+
+                const labelX = startX + (endX - startX) * 0.52;
+                const labelY = startY + (endY - startY) * (idx === 1 ? 0.5 : 0.65) - 6;
+
+                const bg = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+                const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+                text.setAttribute("x", labelX);
+                text.setAttribute("y", labelY);
+                text.setAttribute("text-anchor", "middle");
+                text.setAttribute("font-size", "12");
+                text.setAttribute("fill", "#1e293b");
+                text.textContent = t.label;
+                svg.appendChild(text);
+
+                const bbox = text.getBBox();
+                bg.setAttribute("x", bbox.x - 6);
+                bg.setAttribute("y", bbox.y - 2);
+                bg.setAttribute("width", bbox.width + 12);
+                bg.setAttribute("height", bbox.height + 4);
+                bg.setAttribute("rx", "6");
+                bg.setAttribute("fill", "#ffffff");
+                bg.setAttribute("stroke", "#cbd5e1");
+                svg.insertBefore(bg, text);
+            });
+
+            const regEl = document.getElementById("lineage-sub-registry");
+            const posEl = document.getElementById("lineage-sub-pos");
+            if (regEl && posEl) {
+                const regRect = regEl.getBoundingClientRect();
+                const posRect = posEl.getBoundingClientRect();
+                const rx = regRect.right - cRect.left;
+                const ry = regRect.top + regRect.height / 2 - cRect.top;
+                const px = posRect.left - cRect.left;
+                const py = posRect.top + posRect.height / 2 - cRect.top;
+
+                const joinLine = document.createElementNS("http://www.w3.org/2000/svg", "path");
+                joinLine.setAttribute("d", `M ${rx} ${ry} L ${px} ${py}`);
+                joinLine.setAttribute("fill", "none");
+                joinLine.setAttribute("stroke", "#d97706");
+                joinLine.setAttribute("stroke-width", "2");
+                joinLine.setAttribute("stroke-dasharray", "4 3");
+                joinLine.setAttribute("marker-start", "url(#lineage-arrow-warning)");
+                joinLine.setAttribute("marker-end", "url(#lineage-arrow-warning)");
+                svg.appendChild(joinLine);
+            }
+        }
+
+        drawLineageConnectors();
+        window.addEventListener("resize", drawLineageConnectors);
     });
 </script>
 {% endblock %}
